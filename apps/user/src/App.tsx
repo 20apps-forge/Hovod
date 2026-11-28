@@ -68,17 +68,27 @@ function PortalShell() {
   }, [showToast]);
   void isOnline;
 
+  const lowerPath = location.pathname.toLowerCase();
+
   const quickSort: QuickFilterMode = useMemo(() => {
     const sortParam = searchParams.get('sort');
-    if (location.pathname === '/trending' || sortParam === 'popular') return 'trending';
-    if (location.pathname === '/top-rated' || sortParam === 'top') return 'top';
+    if (
+      location.pathname === '/trending' ||
+      lowerPath === '/c/popular' ||
+      sortParam === 'popular'
+    ) {
+      return 'trending';
+    }
+    if (location.pathname === '/top-rated' || sortParam === 'top') {
+      return 'top';
+    }
     return null;
-  }, [location.pathname, searchParams]);
+  }, [location.pathname, lowerPath, searchParams]);
 
   const hdOnly = useMemo(() => {
     const q = searchParams.get('quality');
-    return q === 'hd' || q === '4k';
-  }, [searchParams]);
+    return q === 'hd' || q === '4k' || lowerPath === '/c/4k';
+  }, [lowerPath, searchParams]);
 
   const handleQuickFilter = (type: 'trending' | 'top' | 'hd') => {
     const isBrowseRoute =
@@ -88,9 +98,23 @@ function PortalShell() {
       location.pathname === '/search' ||
       location.pathname.startsWith('/c/');
 
+    const isTopLevelFeed =
+      location.pathname === '/' ||
+      location.pathname === '/trending' ||
+      location.pathname === '/top-rated' ||
+      lowerPath === '/c/popular' ||
+      lowerPath === '/c/newest';
+
     const params = new URLSearchParams(isBrowseRoute ? searchParams : '');
+    params.delete('page');
 
     if (type === 'hd') {
+      if (lowerPath === '/c/4k') {
+        params.delete('quality');
+        const qs = params.toString();
+        navigate(qs ? `/?${qs}` : '/');
+        return;
+      }
       if (hdOnly) {
         params.delete('quality');
       } else {
@@ -103,26 +127,21 @@ function PortalShell() {
     }
 
     const mappedSort = type === 'trending' ? 'popular' : 'top';
+    const dedicatedRoute = type === 'trending' ? '/trending' : '/top-rated';
+
     if (quickSort === type) {
       params.delete('sort');
-      const targetPath =
-        location.pathname === '/trending' || location.pathname === '/top-rated'
-          ? '/'
-          : isBrowseRoute
-            ? location.pathname
-            : '/';
+      const targetPath = isTopLevelFeed ? '/' : isBrowseRoute ? location.pathname : '/';
       const qs = params.toString();
       navigate(qs ? `${targetPath}?${qs}` : targetPath);
+    } else if (isTopLevelFeed || !isBrowseRoute) {
+      params.delete('sort');
+      const qs = params.toString();
+      navigate(qs ? `${dedicatedRoute}?${qs}` : dedicatedRoute);
     } else {
       params.set('sort', mappedSort);
-      const targetPath =
-        location.pathname === '/trending' || location.pathname === '/top-rated'
-          ? '/'
-          : isBrowseRoute
-            ? location.pathname
-            : '/';
       const qs = params.toString();
-      navigate(qs ? `${targetPath}?${qs}` : targetPath);
+      navigate(qs ? `${location.pathname}?${qs}` : location.pathname);
     }
   };
 
@@ -132,28 +151,42 @@ function PortalShell() {
         id: 'home',
         label: 'Home',
         href: '/',
-        active: location.pathname === '/',
+        active:
+          (location.pathname === '/' && !quickSort && !hdOnly) ||
+          lowerPath === '/c/newest',
         icon: <HomeIcon />,
       },
       {
         id: 'trending',
         label: 'Trending',
         href: '/trending',
-        active: location.pathname === '/trending',
+        active:
+          location.pathname === '/trending' ||
+          lowerPath === '/c/popular' ||
+          (location.pathname === '/' && quickSort === 'trending'),
         icon: <TrendingIcon />,
+      },
+      {
+        id: 'top-rated',
+        label: 'Top Rated',
+        href: '/top-rated',
+        active:
+          location.pathname === '/top-rated' ||
+          (location.pathname === '/' && quickSort === 'top'),
+        icon: <StarIcon />,
       },
       {
         id: 'subscriptions',
         label: 'Featured',
         href: '/c/Featured',
-        active: location.pathname.toLowerCase() === '/c/featured',
+        active: lowerPath === '/c/featured',
         icon: <StarIcon />,
       },
       {
         id: 'premium',
         label: 'Premium',
         href: '/c/Paid',
-        active: location.pathname.toLowerCase() === '/c/paid',
+        active: lowerPath === '/c/paid',
         accent: 'amber',
         sectionBreakBefore: true,
         icon: (
@@ -165,11 +198,8 @@ function PortalShell() {
       {
         id: 'library',
         label: 'Library',
-        href: '/history',
-        active:
-          location.pathname === '/history' ||
-          location.pathname === '/watch-later' ||
-          location.pathname === '/liked',
+        href: '/library',
+        active: location.pathname === '/library',
         icon: <BookmarkIcon />,
       },
       {
@@ -202,7 +232,7 @@ function PortalShell() {
         sectionBreakBefore: true,
       },
     ],
-    [location.pathname],
+    [location.pathname, lowerPath, quickSort, hdOnly],
   );
 
   const footerLinks: FooterLink[] = useMemo(
@@ -295,6 +325,7 @@ function PortalShell() {
             </Suspense>
           }
         />
+        <Route path="/library" element={<LibraryPage kind="all" />} />
         <Route path="/history" element={<LibraryPage kind="history" />} />
         <Route path="/watch-later" element={<LibraryPage kind="watch-later" />} />
         <Route path="/liked" element={<LibraryPage kind="liked" />} />

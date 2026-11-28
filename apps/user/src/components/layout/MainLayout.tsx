@@ -58,33 +58,39 @@ export function MainLayout({
     }
   };
 
+  const lowerActivePath = activePath.toLowerCase();
+
   const mobileTabs = [
     {
       id: 'home',
       label: 'Home',
       href: '/',
-      active: activePath === '/' && !quickSort,
+      active: (activePath === '/' && !quickSort && !hdOnly) || lowerActivePath === '/c/newest',
       icon: <HomeIcon className="w-4 h-4" />,
     },
     {
       id: 'trending',
       label: 'Trending',
       href: '/trending',
-      active: activePath === '/trending' || quickSort === 'trending',
+      active:
+        activePath === '/trending' ||
+        lowerActivePath === '/c/popular' ||
+        quickSort === 'trending',
       icon: <TrendingIcon className="w-4 h-4" />,
     },
     {
       id: 'premium',
       label: 'Premium',
       href: '/c/Paid',
-      active: activePath === '/c/Paid',
+      active: lowerActivePath === '/c/paid',
       icon: <StarIcon className="w-4 h-4" />,
     },
     {
       id: 'library',
       label: 'Library',
-      href: '/watch-later',
+      href: '/library',
       active:
+        activePath === '/library' ||
         activePath === '/watch-later' ||
         activePath === '/history' ||
         activePath === '/liked',

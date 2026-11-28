@@ -16,6 +16,7 @@ export const USER_ROUTE_PATHS = {
   category: '/c/:category',
   search: '/search',
   watch: '/watch/:playbackId',
+  library: '/library',
   history: '/history',
   watchLater: '/watch-later',
   liked: '/liked',
@@ -102,6 +103,7 @@ export function routeTitleForPath(pathname: string, search = ''): string {
   if (pathname === '/') return 'StreamDock';
   if (pathname === '/trending') return 'Trending — StreamDock';
   if (pathname === '/top-rated') return 'Top Rated — StreamDock';
+  if (pathname === '/library') return 'Library — StreamDock';
   if (pathname === '/history') return 'History — StreamDock';
   if (pathname === '/watch-later') return 'Watch Later — StreamDock';
   if (pathname === '/liked') return 'Liked — StreamDock';

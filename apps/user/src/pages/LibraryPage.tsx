@@ -30,12 +30,17 @@ import {
   VideoCardSkeleton,
 } from '../components/ui/index.js';
 
-export type LibraryKind = 'history' | 'watch-later' | 'liked';
+export type LibraryKind = 'all' | 'history' | 'watch-later' | 'liked';
 
 const LIBRARY_META: Record<
   LibraryKind,
   { title: string; key: string; emptyLabel: string }
 > = {
+  all: {
+    title: 'Library',
+    key: 'sd_library_all',
+    emptyLabel: 'Your library is empty',
+  },
   history: {
     title: 'History',
     key: HISTORY_STORAGE_KEY,
@@ -72,13 +77,29 @@ function mapServerLibraryToEntries(items: ViewerLibraryVideoItem[]): LibraryEntr
   }));
 }
 
+function readMergedLocalLibrary(kind: LibraryKind): LibraryEntry[] {
+  if (kind !== 'all') {
+    return readLibraryEntries(LIBRARY_META[kind].key);
+  }
+  const merged = new Map<string, LibraryEntry>();
+  for (const key of [WATCH_LATER_STORAGE_KEY, LIKED_STORAGE_KEY, HISTORY_STORAGE_KEY]) {
+    for (const entry of readLibraryEntries(key)) {
+      const existing = merged.get(entry.playbackId);
+      if (!existing || entry.savedAt > existing.savedAt) {
+        merged.set(entry.playbackId, entry);
+      }
+    }
+  }
+  return Array.from(merged.values()).sort((a, b) => b.savedAt - a.savedAt);
+}
+
 export function LibraryPage({ kind }: { kind: LibraryKind }) {
   const meta = LIBRARY_META[kind];
   const { showToast } = useToast();
   const { user, token, initializing, openAuthModal } = usePortalAuth();
   const isSignedIn = Boolean(user && token);
 
-  const [entries, setEntries] = useState<LibraryEntry[]>(() => readLibraryEntries(meta.key));
+  const [entries, setEntries] = useState<LibraryEntry[]>(() => readMergedLocalLibrary(kind));
   const [serverUnlockedMap, setServerUnlockedMap] = useState<Map<string, boolean>>(new Map());
   const [loading, setLoading] = useState<boolean>(initializing);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -92,7 +113,7 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
     }
 
     if (!isSignedIn) {
-      setEntries(readLibraryEntries(meta.key));
+      setEntries(readMergedLocalLibrary(kind));
       setServerUnlockedMap(new Map());
       setErrorMsg(null);
       setLoading(false);
@@ -103,7 +124,27 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
     setLoading(true);
     setErrorMsg(null);
 
-    fetchViewerLibrary(kind, 100, controller.signal)
+    const loadPromise =
+      kind === 'all'
+        ? Promise.all([
+            fetchViewerLibrary('watch-later', 100, controller.signal),
+            fetchViewerLibrary('liked', 100, controller.signal),
+            fetchViewerLibrary('history', 100, controller.signal),
+          ]).then(([saved, liked, history]) => {
+            const byId = new Map<string, ViewerLibraryVideoItem>();
+            for (const item of [...saved, ...liked, ...history]) {
+              const prev = byId.get(item.playbackId);
+              if (!prev || Date.parse(item.savedAt) > Date.parse(prev.savedAt)) {
+                byId.set(item.playbackId, item);
+              }
+            }
+            return Array.from(byId.values()).sort(
+              (a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt),
+            );
+          })
+        : fetchViewerLibrary(kind, 100, controller.signal);
+
+    loadPromise
       .then((items) => {
         const unlocked = new Map<string, boolean>();
         for (const item of items) {
@@ -127,7 +168,15 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
     if (isSignedIn) {
       setClearing(true);
       try {
-        await deleteViewerLibraryItem(kind);
+        if (kind === 'all') {
+          await Promise.all([
+            deleteViewerLibraryItem('history'),
+            deleteViewerLibraryItem('watch-later'),
+            deleteViewerLibraryItem('liked'),
+          ]);
+        } else {
+          await deleteViewerLibraryItem(kind);
+        }
         setEntries([]);
         showToast(`${meta.title} cleared`, 'success');
       } catch (err) {
@@ -139,7 +188,12 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
       return;
     }
 
-    const ok = clearLibraryEntries(meta.key);
+    const ok =
+      kind === 'all'
+        ? clearLibraryEntries(HISTORY_STORAGE_KEY) &&
+          clearLibraryEntries(WATCH_LATER_STORAGE_KEY) &&
+          clearLibraryEntries(LIKED_STORAGE_KEY)
+        : clearLibraryEntries(meta.key);
     if (!ok) {
       showToast(`Failed to clear ${meta.title}`, 'error');
       return;
@@ -149,9 +203,16 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
   };
 
   const icon =
-    kind === 'history' ? <ClockIcon /> : kind === 'watch-later' ? <BookmarkIcon /> : <HeartIcon />;
+    kind === 'history' ? (
+      <ClockIcon />
+    ) : kind === 'liked' ? (
+      <HeartIcon />
+    ) : (
+      <BookmarkIcon />
+    );
 
   const libraryTabs: Array<{ kind: LibraryKind; label: string; href: string }> = [
+    { kind: 'all', label: 'All Library', href: '/library' },
     { kind: 'history', label: 'History', href: '/history' },
     { kind: 'watch-later', label: 'Watch Later', href: '/watch-later' },
     { kind: 'liked', label: 'Liked Videos', href: '/liked' },

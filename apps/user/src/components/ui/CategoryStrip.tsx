@@ -21,8 +21,9 @@ export function CategoryStrip({ categories, activeSlug, onSelect, className }: C
 
   return (
     <div
+      data-testid="category-strip"
       className={cn(
-        'sticky top-[var(--sd-header-h)] z-30 bg-[var(--sd-bg)]/95 backdrop-blur-md border-b border-[var(--sd-border)]',
+        'sticky top-0 z-30 bg-[var(--sd-bg)]/95 backdrop-blur-md border-b border-[var(--sd-border)]',
         className,
       )}
     >

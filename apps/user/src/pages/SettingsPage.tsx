@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { deleteViewerLibraryItem, fetchViewerLibrary } from '../lib/api.js';
 import { getUserInitials, usePortalAuth } from '../lib/auth.js';
 import {
   clearLibraryEntries,
@@ -17,7 +19,8 @@ import { Badge, Button, Card, Divider, MoonIcon, SunIcon } from '../components/u
 export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
-  const { user, org, role, authMode, openAuthModal, logout } = usePortalAuth();
+  const { user, token, org, role, authMode, openAuthModal, logout } = usePortalAuth();
+  const isSignedIn = Boolean(user && token);
   const isOnline = useOnlineStatus();
   const { isInstalled } = usePWAInstall();
 
@@ -27,17 +30,58 @@ export function SettingsPage() {
     liked: readLibraryEntries(LIKED_STORAGE_KEY).length,
   }));
 
+  useEffect(() => {
+    if (!isSignedIn) {
+      setCounts({
+        history: readLibraryEntries(HISTORY_STORAGE_KEY).length,
+        watchLater: readLibraryEntries(WATCH_LATER_STORAGE_KEY).length,
+        liked: readLibraryEntries(LIKED_STORAGE_KEY).length,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    Promise.all([
+      fetchViewerLibrary('history', 100, controller.signal),
+      fetchViewerLibrary('watch-later', 100, controller.signal),
+      fetchViewerLibrary('liked', 100, controller.signal),
+    ])
+      .then(([h, w, l]) => {
+        setCounts({
+          history: h.length,
+          watchLater: w.length,
+          liked: l.length,
+        });
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, [isSignedIn]);
+
   const handleSelectTheme = (next: ThemeMode) => {
     setTheme(next);
     showToast(`Theme switched to ${next === 'dark' ? 'Dark' : 'Light'}`, 'success');
   };
 
-  const handleClear = (target: 'history' | 'watchLater' | 'liked') => {
+  const handleClear = async (target: 'history' | 'watchLater' | 'liked') => {
     const map = {
-      history: { key: HISTORY_STORAGE_KEY, label: 'History' },
-      watchLater: { key: WATCH_LATER_STORAGE_KEY, label: 'Watch Later' },
-      liked: { key: LIKED_STORAGE_KEY, label: 'Liked Videos' },
+      history: { key: HISTORY_STORAGE_KEY, apiKind: 'history' as const, label: 'History' },
+      watchLater: { key: WATCH_LATER_STORAGE_KEY, apiKind: 'watch-later' as const, label: 'Watch Later' },
+      liked: { key: LIKED_STORAGE_KEY, apiKind: 'liked' as const, label: 'Liked Videos' },
     }[target];
+
+    if (isSignedIn) {
+      try {
+        await deleteViewerLibraryItem(map.apiKind);
+        setCounts((prev) => ({ ...prev, [target]: 0 }));
+        showToast(`${map.label} cleared`, 'success');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to clear ${map.label}`;
+        showToast(msg, 'error');
+      }
+      return;
+    }
+
     if (!clearLibraryEntries(map.key)) {
       showToast(`Failed to clear ${map.label}`, 'error');
       return;
@@ -130,12 +174,26 @@ export function SettingsPage() {
         <Divider />
 
         <div className="space-y-2">
-          <p className="text-sm font-medium text-[var(--sd-text)]">Local Library</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-medium text-[var(--sd-text)]">
+              {isSignedIn ? 'Synced Library' : 'Local Library'}
+            </p>
+            <Link
+              to="/library"
+              className="text-xs font-medium text-[var(--sd-accent)] hover:underline"
+            >
+              Open Library →
+            </Link>
+          </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-[var(--sd-text-muted)] flex items-center gap-2">
-              History <Badge variant="neutral">{counts.history}</Badge>
-            </span>
+            <Link
+              to="/history"
+              className="text-xs text-[var(--sd-text-muted)] hover:text-[var(--sd-text)] flex items-center gap-2 transition-colors"
+            >
+              <span>History</span>
+              <Badge variant="neutral">{counts.history}</Badge>
+            </Link>
             <Button
               variant="secondary"
               size="sm"
@@ -147,9 +205,13 @@ export function SettingsPage() {
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-[var(--sd-text-muted)] flex items-center gap-2">
-              Watch Later <Badge variant="neutral">{counts.watchLater}</Badge>
-            </span>
+            <Link
+              to="/watch-later"
+              className="text-xs text-[var(--sd-text-muted)] hover:text-[var(--sd-text)] flex items-center gap-2 transition-colors"
+            >
+              <span>Watch Later</span>
+              <Badge variant="neutral">{counts.watchLater}</Badge>
+            </Link>
             <Button
               variant="secondary"
               size="sm"
@@ -161,9 +223,13 @@ export function SettingsPage() {
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-[var(--sd-text-muted)] flex items-center gap-2">
-              Liked Videos <Badge variant="neutral">{counts.liked}</Badge>
-            </span>
+            <Link
+              to="/liked"
+              className="text-xs text-[var(--sd-text-muted)] hover:text-[var(--sd-text)] flex items-center gap-2 transition-colors"
+            >
+              <span>Liked Videos</span>
+              <Badge variant="neutral">{counts.liked}</Badge>
+            </Link>
             <Button
               variant="secondary"
               size="sm"

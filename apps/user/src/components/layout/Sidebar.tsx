@@ -39,12 +39,22 @@ export function Sidebar({
   }, [open, onClose]);
 
   const compactRailItems = items.filter((item) =>
-    ['home', 'trending', 'subscriptions', 'premium', 'history', 'watch-later', 'liked', 'settings'].includes(
-      item.id,
-    ),
+    [
+      'home',
+      'trending',
+      'top-rated',
+      'subscriptions',
+      'premium',
+      'library',
+      'history',
+      'watch-later',
+      'liked',
+      'settings',
+    ].includes(item.id),
   );
 
   const compactLabelFor = (item: SidebarItem): string => {
+    if (item.id === 'top-rated') return 'Top Rated';
     if (item.id === 'subscriptions') return 'Featured';
     if (item.id === 'watch-later') return 'Saved';
     if (item.id === 'liked') return 'Liked';
@@ -73,10 +83,14 @@ export function Sidebar({
                 key={item.id}
                 to={item.href}
                 title={item.label}
+                data-sidebar-item={item.id}
+                data-active={item.active ? 'true' : 'false'}
                 className={cn(
                   'flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-[var(--sd-radius-md)] transition-colors text-center',
                   item.accent === 'amber'
-                    ? 'text-[var(--sd-warning-text)] hover:bg-[var(--sd-surface-hover)]'
+                    ? item.active
+                      ? 'bg-[var(--sd-warning-soft)] text-[var(--sd-warning-text)] font-semibold'
+                      : 'text-[var(--sd-warning-text)] hover:bg-[var(--sd-surface-hover)]'
                     : item.active
                       ? 'bg-[var(--sd-surface-hover)] text-[var(--sd-accent)] font-semibold'
                       : 'text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)]',
@@ -98,6 +112,8 @@ export function Sidebar({
                   {item.sectionBreakBefore && <Divider className="my-1.5" />}
                   <Link
                     to={item.href}
+                    data-sidebar-item={item.id}
+                    data-active={item.active ? 'true' : 'false'}
                     className={cn(
                       'flex items-center gap-2 lg:gap-2.5 px-2.5 lg:px-3 h-8 lg:h-8.5 rounded-[var(--sd-radius-md)] transition-colors',
                       item.accent === 'amber'
@@ -187,10 +203,14 @@ export function Sidebar({
                   <Link
                     to={item.href}
                     onClick={onClose}
+                    data-sidebar-item={item.id}
+                    data-active={item.active ? 'true' : 'false'}
                     className={cn(
                       'flex items-center gap-2.5 px-2.5 h-8.5 rounded-[var(--sd-radius-md)] transition-colors',
                       item.accent === 'amber'
-                        ? 'text-[var(--sd-warning-text)] hover:bg-[var(--sd-surface-hover)]'
+                        ? item.active
+                          ? 'bg-[var(--sd-warning-soft)] text-[var(--sd-warning-text)] font-semibold'
+                          : 'text-[var(--sd-warning-text)] hover:bg-[var(--sd-surface-hover)]'
                         : item.active
                           ? 'bg-[var(--sd-surface-hover)] text-[var(--sd-text)] font-semibold'
                           : 'text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)]',

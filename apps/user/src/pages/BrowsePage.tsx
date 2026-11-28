@@ -208,14 +208,46 @@ export function BrowsePage({ mode }: BrowsePageProps) {
       ? `${startIndex + 1}–${startIndex + pageItems.length} of ${totalItems} videos`
       : '0 videos';
 
-  const sortLabelText =
-    mode === 'trending' || filters.sort === 'popular' || activeCategory.toLowerCase() === 'popular'
-      ? 'Sorted by trending'
-      : mode === 'top-rated' || filters.sort === 'top'
-        ? 'Sorted by top rated'
-        : filters.quality === 'hd' || filters.quality === '4k'
-          ? 'Filtered: HD & above'
-          : 'Sorted by relevance';
+  const lowerCategory = activeCategory.toLowerCase();
+
+  const activeStripSlug = useMemo(() => {
+    if (mode === 'category') return activeCategory;
+    if (mode === 'trending' || (mode === 'all' && filters.sort === 'popular')) return 'Popular';
+    if (mode === 'all' && filters.quality === '4k') return '4K';
+    if (mode === 'all' && filters.duration === 'short') return 'Short';
+    return 'All';
+  }, [mode, activeCategory, filters.sort, filters.quality, filters.duration]);
+
+  const sortLabelText = useMemo(() => {
+    if (mode === 'trending' || filters.sort === 'popular' || lowerCategory === 'popular') {
+      return 'Sorted by trending';
+    }
+    if (mode === 'top-rated' || filters.sort === 'top') {
+      return 'Sorted by top rated';
+    }
+    if (filters.quality === '4k' || lowerCategory === '4k') {
+      return 'Filtered: 4K Ultra HD';
+    }
+    if (filters.quality === 'hd') {
+      return 'Filtered: HD & above';
+    }
+    if (filters.duration === 'short' || lowerCategory === 'short') {
+      return 'Filtered: Short videos';
+    }
+    if (lowerCategory === 'free') {
+      return 'Filtered: Free videos';
+    }
+    if (lowerCategory === 'paid') {
+      return 'Filtered: Premium videos';
+    }
+    if (lowerCategory === 'featured') {
+      return 'Filtered: Featured';
+    }
+    if (filters.q.trim()) {
+      return 'Sorted by relevance';
+    }
+    return 'Sorted by newest';
+  }, [mode, filters.sort, filters.quality, filters.duration, filters.q, lowerCategory]);
 
   const handlePageSelect = (nextPage: number) => {
     if (nextPage < 1 || nextPage > totalPages || nextPage === safePage) return;
@@ -231,6 +263,11 @@ export function BrowsePage({ mode }: BrowsePageProps) {
   };
 
   const handleCategorySelect = (slug: string) => {
+    if (slug.toLowerCase() === 'popular') {
+      const q = searchParams.get('q')?.trim();
+      navigate(q ? `/trending?q=${encodeURIComponent(q)}` : '/trending');
+      return;
+    }
     const target = buildCategoryUrl(slug);
     const q = searchParams.get('q')?.trim();
     if (q) {
@@ -240,14 +277,22 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     }
   };
 
-  const isTrendingActive = mode === 'trending' || filters.sort === 'popular';
+  const isTrendingActive =
+    mode === 'trending' || filters.sort === 'popular' || lowerCategory === 'popular';
   const isTopActive = mode === 'top-rated' || filters.sort === 'top';
-  const isHdActive = filters.quality === 'hd' || filters.quality === '4k';
+  const isHdActive =
+    filters.quality === 'hd' || filters.quality === '4k' || lowerCategory === '4k';
 
   const handleMobileQuickToggle = (kind: 'trending' | 'top' | 'hd') => {
     const next = new URLSearchParams(searchParams);
     next.delete('page');
     if (kind === 'hd') {
+      if (lowerCategory === '4k') {
+        next.delete('quality');
+        const qs = next.toString();
+        navigate(qs ? `/?${qs}` : '/');
+        return;
+      }
       if (isHdActive) {
         next.delete('quality');
       } else {
@@ -256,15 +301,30 @@ export function BrowsePage({ mode }: BrowsePageProps) {
       setSearchParams(next);
       return;
     }
+
+    const isTopLevelFeed =
+      mode === 'all' ||
+      mode === 'trending' ||
+      mode === 'top-rated' ||
+      lowerCategory === 'popular' ||
+      lowerCategory === 'newest';
+
     const targetSort = kind === 'trending' ? 'popular' : 'top';
+    const dedicatedRoute = kind === 'trending' ? '/trending' : '/top-rated';
     const currentlyActive = kind === 'trending' ? isTrendingActive : isTopActive;
+
     if (currentlyActive) {
       next.delete('sort');
-      if (mode === 'trending' || mode === 'top-rated') {
+      if (isTopLevelFeed) {
         const qs = next.toString();
         navigate(qs ? `/?${qs}` : '/');
         return;
       }
+    } else if (isTopLevelFeed) {
+      next.delete('sort');
+      const qs = next.toString();
+      navigate(qs ? `${dedicatedRoute}?${qs}` : dedicatedRoute);
+      return;
     } else {
       next.set('sort', targetSort);
     }
@@ -275,7 +335,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     <div data-testid={`browse-page-${mode}`}>
       <CategoryStrip
         categories={categoryTabs}
-        activeSlug={activeCategory}
+        activeSlug={activeStripSlug}
         onSelect={handleCategorySelect}
         className="-mx-2.5 sm:-mx-3.5 lg:-mx-4 -mt-2.5 sm:-mt-3 lg:-mt-4 mb-2.5 sm:mb-3"
       />

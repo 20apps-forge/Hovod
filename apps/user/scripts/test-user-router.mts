@@ -77,6 +77,9 @@ test('parseBrowseParams validates query params and applies defaults cleanly', ()
   assert.equal(decodeCategoryParam('Tech%20%26%20AI'), 'Tech & AI');
   assert.equal(decodeCategoryParam('%E0%A4%A'), '%E0%A4%A');
   assert.equal(routeTitleForPath('/trending'), 'Trending — StreamDock');
+  assert.equal(routeTitleForPath('/top-rated'), 'Top Rated — StreamDock');
+  assert.equal(routeTitleForPath('/library'), 'Library — StreamDock');
+  assert.equal(routeTitleForPath('/history'), 'History — StreamDock');
   assert.equal(routeTitleForPath('/about'), 'About — StreamDock');
   assert.equal(routeTitleForPath('/terms'), 'Terms of Service — StreamDock');
   assert.equal(routeTitleForPath('/privacy'), 'Privacy Policy — StreamDock');
