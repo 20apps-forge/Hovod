@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '../../lib/cn.js';
 import type { ThemeMode } from '../../lib/preferences.js';
@@ -44,6 +44,11 @@ export function MainLayout({
 }: MainLayoutProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+  }, [activePath]);
 
   const handleMenuToggle = () => {
     if (typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches) {
@@ -97,7 +102,7 @@ export function MainLayout({
   return (
     <div
       data-theme={theme}
-      className="min-h-screen flex flex-col bg-[var(--sd-bg)] text-[var(--sd-text)] pb-14 sm:pb-0"
+      className="h-dvh overflow-hidden flex flex-col bg-[var(--sd-bg)] text-[var(--sd-text)]"
     >
       <Navbar
         onMenuToggle={handleMenuToggle}
@@ -114,7 +119,7 @@ export function MainLayout({
         rightSlot={headerRight}
       />
 
-      <div className="flex-1 flex min-w-0">
+      <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
         <Sidebar
           items={navItems}
           open={drawerOpen}
@@ -123,7 +128,12 @@ export function MainLayout({
           onUploadClick={onUploadClick}
         />
 
-        <div className="flex-1 flex flex-col min-w-0">
+        <div
+          id="sd-main-scroll"
+          ref={scrollContainerRef}
+          data-testid="main-scroll-container"
+          className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto overflow-x-hidden pb-14 sm:pb-0"
+        >
           {subHeader}
           <main className="flex-1 mx-auto max-w-[1720px] w-full px-2.5 sm:px-3.5 lg:px-4 py-2.5 sm:py-3 lg:py-4">
             {children}

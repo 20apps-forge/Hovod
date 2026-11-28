@@ -226,6 +226,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
       next.set('page', String(nextPage));
     }
     setSearchParams(next);
+    document.getElementById('sd-main-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

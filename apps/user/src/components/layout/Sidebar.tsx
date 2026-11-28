@@ -59,7 +59,7 @@ export function Sidebar({
         data-testid="desktop-sidebar"
         data-collapsed={desktopCollapsed ? 'true' : 'false'}
         className={cn(
-          'hidden sm:flex flex-col shrink-0 sticky top-[var(--sd-header-h)] h-[calc(100vh-var(--sd-header-h))] bg-[var(--sd-surface)] border-r border-[var(--sd-border)] select-none transition-[width] duration-150',
+          'hidden sm:flex flex-col shrink-0 h-full overflow-hidden bg-[var(--sd-surface)] border-r border-[var(--sd-border)] select-none transition-[width] duration-150',
           desktopCollapsed ? 'w-[64px]' : 'w-40 md:w-44 lg:w-48 xl:w-52',
         )}
       >
