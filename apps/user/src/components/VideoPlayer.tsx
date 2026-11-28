@@ -46,6 +46,8 @@ export function VideoPlayer({
   const internalRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const analyticsRef = useRef<WatchAnalytics | null>(null);
+  const onPlaybackErrorRef = useRef(onPlaybackError);
+  onPlaybackErrorRef.current = onPlaybackError;
 
   const [levels, setLevels] = useState<QualityLevel[]>([]);
   const [selectedLevel, setSelectedLevel] = useState<number>(-1);
@@ -96,6 +98,23 @@ export function VideoPlayer({
     setLevels([]);
     setSelectedLevel(-1);
 
+    const isDirectVideoFile = /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(url);
+
+    if (isDirectVideoFile) {
+      videoEl.src = url;
+      videoEl.load();
+      const onError = () => {
+        const msg = 'Unable to play video stream';
+        setErrorMsg(msg);
+        onPlaybackErrorRef.current?.(msg);
+      };
+      videoEl.addEventListener('error', onError);
+      return () => {
+        videoEl.removeEventListener('error', onError);
+        videoEl.removeAttribute('src');
+      };
+    }
+
     let networkRetries = 0;
     let mediaRetries = 0;
 
@@ -137,7 +156,7 @@ export function VideoPlayer({
         const msg = `Playback error (${data.details || 'stream unavailable'})`;
         analyticsRef.current?.trackError(msg, videoEl);
         setErrorMsg(msg);
-        onPlaybackError?.(msg);
+        onPlaybackErrorRef.current?.(msg);
       });
 
       hls.loadSource(url);
@@ -154,21 +173,20 @@ export function VideoPlayer({
       const onError = () => {
         const msg = 'Unable to play video stream';
         setErrorMsg(msg);
-        onPlaybackError?.(msg);
+        onPlaybackErrorRef.current?.(msg);
       };
       videoEl.addEventListener('error', onError);
       return () => {
         videoEl.removeEventListener('error', onError);
         videoEl.removeAttribute('src');
-        videoEl.load();
       };
     }
 
     const unsupported = 'HLS playback is not supported in this browser';
     setErrorMsg(unsupported);
-    onPlaybackError?.(unsupported);
+    onPlaybackErrorRef.current?.(unsupported);
     return undefined;
-  }, [url, retryCount, onPlaybackError]);
+  }, [url, retryCount]);
 
   // Sync VTT subtitle track mode
   useEffect(() => {

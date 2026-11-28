@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   fetchPublicCategories,
   fetchPublicVideos,
@@ -7,26 +7,20 @@ import {
   type PublicCategoryItem,
   type PublicVideoItem,
 } from '../lib/api.js';
+import { cn } from '../lib/cn.js';
+import { readUnlockedIds } from '../lib/preferences.js';
 import {
   buildCategoryUrl,
-  buildSearchUrl,
   decodeCategoryParam,
   parseBrowseParams,
-  type DurationFilter,
-  type QualityFilter,
   type SortMode,
 } from '../lib/router.js';
-import { useToast } from '../lib/toast.js';
 import {
   Alert,
   AlertIcon,
-  Badge,
   Button,
-  Card,
   CategoryStrip,
-  EmptyState,
-  PlayIcon,
-  Select,
+  STREAM_DOCK_CATEGORIES,
   VideoCard,
   VideoCardSkeleton,
   type CategoryTab,
@@ -46,19 +40,11 @@ const DEFAULT_SORT_BY_MODE: Record<BrowseMode, SortMode> = {
   search: 'newest',
 };
 
-const TITLE_BY_MODE: Record<BrowseMode, string> = {
-  all: 'Browse Videos',
-  trending: 'Trending',
-  'top-rated': 'Top Rated',
-  category: 'Category',
-  search: 'Search',
-};
-
-const PAGE_LIMIT = 24;
+const FETCH_LIMIT = 60;
+const PER_PAGE = 12;
 
 export function BrowsePage({ mode }: BrowsePageProps) {
   const navigate = useNavigate();
-  const { showToast } = useToast();
   const { category: rawCategory } = useParams<{ category?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -68,28 +54,38 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     [searchParams, mode],
   );
 
+  const currentPage = useMemo(() => {
+    const rawPage = Number(searchParams.get('page') || '1');
+    return Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  }, [searchParams]);
+
   const [serverCategories, setServerCategories] = useState<PublicCategoryItem[]>([]);
   const [videos, setVideos] = useState<PublicVideoItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => readUnlockedIds());
+
+  useEffect(() => {
+    const syncUnlocked = () => setUnlockedIds(readUnlockedIds());
+    window.addEventListener('storage', syncUnlocked);
+    window.addEventListener('focus', syncUnlocked);
+    return () => {
+      window.removeEventListener('storage', syncUnlocked);
+      window.removeEventListener('focus', syncUnlocked);
+    };
+  }, []);
 
   // Load real active public categories
   useEffect(() => {
     const controller = new AbortController();
     fetchPublicCategories(controller.signal)
       .then(setServerCategories)
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        // Keep base All tab silently without breaking browse view
-      });
+      .catch(() => {});
     return () => controller.abort();
   }, [reloadNonce]);
 
-  // Load real paginated catalog matching route + filters
+  // Load real public catalog matching route + filters
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -97,19 +93,18 @@ export function BrowsePage({ mode }: BrowsePageProps) {
 
     fetchPublicVideos(
       {
-        q: mode === 'search' ? filters.q : undefined,
+        q: filters.q || undefined,
         category: activeCategory !== 'All' ? activeCategory : undefined,
         quality: filters.quality,
         duration: filters.duration,
         sort: filters.sort,
-        limit: PAGE_LIMIT,
+        limit: FETCH_LIMIT,
       },
       controller.signal,
     )
       .then((res) => {
         setVideos(res.data);
-        setNextCursor(res.pagination.nextCursor);
-        setHasMore(res.pagination.hasMore);
+        setUnlockedIds(readUnlockedIds());
         setLoading(false);
       })
       .catch((err) => {
@@ -117,8 +112,6 @@ export function BrowsePage({ mode }: BrowsePageProps) {
         const msg = err instanceof Error ? err.message : 'Failed to load videos';
         setErrorMsg(msg);
         setVideos([]);
-        setHasMore(false);
-        setNextCursor(null);
         setLoading(false);
       });
 
@@ -133,48 +126,18 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     reloadNonce,
   ]);
 
-  const handleLoadMore = useCallback(async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const res = await fetchPublicVideos({
-        q: mode === 'search' ? filters.q : undefined,
-        category: activeCategory !== 'All' ? activeCategory : undefined,
-        quality: filters.quality,
-        duration: filters.duration,
-        sort: filters.sort,
-        limit: PAGE_LIMIT,
-        cursor: nextCursor,
-      });
-      setVideos((prev) => {
-        const seen = new Set(prev.map((v) => v.playbackId));
-        return [...prev, ...res.data.filter((v) => !seen.has(v.playbackId))];
-      });
-      setNextCursor(res.pagination.nextCursor);
-      setHasMore(res.pagination.hasMore);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load more videos';
-      showToast(msg, 'error');
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [
-    nextCursor,
-    loadingMore,
-    mode,
-    filters.q,
-    filters.quality,
-    filters.duration,
-    filters.sort,
-    activeCategory,
-    showToast,
-  ]);
-
   const categoryTabs: CategoryTab[] = useMemo(() => {
-    const tabs: CategoryTab[] = [
-      { slug: 'All', label: 'All' },
-      ...serverCategories.map((c) => ({ slug: c.slug, label: c.name, count: c.count })),
-    ];
+    const tabs: CategoryTab[] = STREAM_DOCK_CATEGORIES.map((name) => ({
+      slug: name,
+      label: name,
+    }));
+    const existingLower = new Set(tabs.map((t) => t.slug.toLowerCase()));
+    for (const c of serverCategories) {
+      if (!existingLower.has(c.name.toLowerCase()) && !existingLower.has(c.slug.toLowerCase())) {
+        tabs.push({ slug: c.name, label: c.name, count: c.count });
+        existingLower.add(c.name.toLowerCase());
+      }
+    }
     if (
       activeCategory !== 'All' &&
       !tabs.some((tab) => tab.slug.toLowerCase() === activeCategory.toLowerCase())
@@ -184,157 +147,104 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     return tabs;
   }, [serverCategories, activeCategory]);
 
-  const updateFilter = (
-    patch: Partial<{ sort: SortMode; quality: QualityFilter; duration: DurationFilter }>,
-  ) => {
-    const next = { ...filters, ...patch };
-    if (mode === 'search') {
-      navigate(buildSearchUrl(next), { replace: true });
-      return;
-    }
-    const params = new URLSearchParams(searchParams);
-    if (next.sort && next.sort !== DEFAULT_SORT_BY_MODE[mode]) {
-      params.set('sort', next.sort);
+  const totalItems = videos.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PER_PAGE;
+  const pageItems = videos.slice(startIndex, startIndex + PER_PAGE);
+
+  const countText = loading
+    ? 'Loading videos…'
+    : totalItems > 0
+      ? `${startIndex + 1}–${startIndex + pageItems.length} of ${totalItems} videos`
+      : '0 videos';
+
+  const sortLabelText =
+    mode === 'trending' || filters.sort === 'popular' || activeCategory.toLowerCase() === 'popular'
+      ? 'Sorted by trending'
+      : mode === 'top-rated' || filters.sort === 'top'
+        ? 'Sorted by top rated'
+        : filters.quality === 'hd' || filters.quality === '4k'
+          ? 'Filtered: HD & above'
+          : 'Sorted by relevance';
+
+  const handlePageSelect = (nextPage: number) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === safePage) return;
+    const next = new URLSearchParams(searchParams);
+    if (nextPage === 1) {
+      next.delete('page');
     } else {
-      params.delete('sort');
+      next.set('page', String(nextPage));
     }
-    if (next.quality !== 'all') {
-      params.set('quality', next.quality);
-    } else {
-      params.delete('quality');
-    }
-    if (next.duration !== 'all') {
-      params.set('duration', next.duration);
-    } else {
-      params.delete('duration');
-    }
-    setSearchParams(params, { replace: true });
+    setSearchParams(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const resetFilters = () => {
-    if (mode === 'search') {
-      navigate('/search', { replace: true });
-      return;
+  const handleCategorySelect = (slug: string) => {
+    const target = buildCategoryUrl(slug);
+    const q = searchParams.get('q')?.trim();
+    if (q) {
+      navigate(`${target}?q=${encodeURIComponent(q)}`);
+    } else {
+      navigate(target);
     }
-    if (mode === 'category') {
-      navigate('/', { replace: true });
-      return;
-    }
-    setSearchParams({}, { replace: true });
   };
-
-  const heading =
-    mode === 'category'
-      ? serverCategories.find((c) => c.slug.toLowerCase() === activeCategory.toLowerCase())?.name ||
-        activeCategory
-      : mode === 'search' && filters.q.trim()
-        ? `Search: ${filters.q.trim()}`
-        : TITLE_BY_MODE[mode];
-
-  const hasActiveFilters =
-    filters.quality !== 'all' ||
-    filters.duration !== 'all' ||
-    filters.sort !== DEFAULT_SORT_BY_MODE[mode] ||
-    (mode === 'search' && Boolean(filters.q.trim()));
 
   return (
-    <div className="space-y-3" data-testid={`browse-page-${mode}`}>
+    <div data-testid={`browse-page-${mode}`}>
       <CategoryStrip
         categories={categoryTabs}
         activeSlug={activeCategory}
-        onSelect={(slug) => navigate(buildCategoryUrl(slug))}
-        className="-mx-3 sm:-mx-4 -mt-3 sm:-mt-4 mb-3"
+        onSelect={handleCategorySelect}
+        className="-mx-3 sm:-mx-4 -mt-3 sm:-mt-4 mb-3 sm:mb-4"
       />
 
-      <Card className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 min-w-0">
-          <h1 className="text-base font-medium text-[var(--sd-text)] truncate">{heading}</h1>
-          <Badge variant="neutral">
-            {loading ? '...' : `${videos.length}${hasMore ? '+' : ''} videos`}
-          </Badge>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            aria-label="Sort videos"
-            value={filters.sort}
-            onChange={(e) => updateFilter({ sort: e.target.value as SortMode })}
-            options={[
-              { label: 'Newest', value: 'newest' },
-              { label: 'Popular', value: 'popular' },
-              { label: 'Top Rated', value: 'top' },
-            ]}
-          />
-          <Select
-            aria-label="Filter quality"
-            value={filters.quality}
-            onChange={(e) => updateFilter({ quality: e.target.value as QualityFilter })}
-            options={[
-              { label: 'All Quality', value: 'all' },
-              { label: '4K', value: '4k' },
-              { label: 'HD+', value: 'hd' },
-            ]}
-          />
-          <Select
-            aria-label="Filter duration"
-            value={filters.duration}
-            onChange={(e) => updateFilter({ duration: e.target.value as DurationFilter })}
-            options={[
-              { label: 'Any Length', value: 'all' },
-              { label: 'Short (<=5m)', value: 'short' },
-              { label: 'Medium (5-20m)', value: 'medium' },
-              { label: 'Long (20m+)', value: 'long' },
-            ]}
-          />
-          {hasActiveFilters && (
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              Reset
-            </Button>
-          )}
-        </div>
-      </Card>
+      <div className="flex items-center justify-between mb-2.5">
+        <p id="count" className="text-[11px] text-[var(--sd-text-subtle)]">
+          {countText}
+        </p>
+        <p id="sortLabel" className="text-[11px] text-[var(--sd-text-subtle)] hidden sm:block">
+          {sortLabelText}
+        </p>
+      </div>
 
       {errorMsg && (
-        <Alert variant="danger">
-          <span className="flex items-center gap-2">
-            <AlertIcon />
-            <span>{errorMsg}</span>
-          </span>
-          <Button variant="secondary" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
-            Retry
-          </Button>
-        </Alert>
+        <div className="mb-3">
+          <Alert variant="danger">
+            <span className="flex items-center gap-2">
+              <AlertIcon />
+              <span>{errorMsg}</span>
+            </span>
+            <Button variant="secondary" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
+              Retry
+            </Button>
+          </Alert>
+        </div>
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
-          {Array.from({ length: 12 }).map((_, i) => (
+        <div
+          id="grid"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5"
+        >
+          {Array.from({ length: PER_PAGE }).map((_, i) => (
             <VideoCardSkeleton key={i} />
           ))}
         </div>
-      ) : videos.length === 0 && !errorMsg ? (
-        <EmptyState
-          icon={<PlayIcon className="w-4 h-4" />}
-          title="No videos found"
-          action={
-            <>
-              {hasActiveFilters && (
-                <Button variant="secondary" size="sm" onClick={resetFilters}>
-                  Clear filters
-                </Button>
-              )}
-              <Link to="/settings">
-                <Button variant="secondary" size="sm">
-                  Settings
-                </Button>
-              </Link>
-            </>
-          }
-        />
+      ) : pageItems.length === 0 && !errorMsg ? (
+        <div className="py-20 text-center">
+          <p className="text-[var(--sd-text-muted)] text-sm font-semibold">No videos found</p>
+          <p className="text-[var(--sd-text-subtle)] text-xs mt-1">
+            Try a different search or category
+          </p>
+        </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
-            {videos.map((v) => (
+          <div
+            id="grid"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5"
+          >
+            {pageItems.map((v) => (
               <VideoCard
                 key={v.playbackId}
                 item={{
@@ -342,28 +252,66 @@ export function BrowsePage({ mode }: BrowsePageProps) {
                   title: v.title,
                   thumbnailUrl: v.thumbnailUrl,
                   durationSec: v.durationSec,
+                  durationLabel: v.durationLabel,
                   qualityLabel: v.maxQuality,
                   category: v.category,
                   viewsCount: v.views,
-                  timeAgo: formatRelativeTime(v.createdAt),
+                  rating: v.rating,
+                  timeAgo: v.timeAgoLabel || formatRelativeTime(v.createdAt),
                   channelName: v.channelName,
+                  price: v.price,
+                  paid: v.paid,
+                  unlocked: unlockedIds.has(v.playbackId),
                 }}
               />
             ))}
           </div>
 
-          {hasMore && (
-            <div className="pt-2 flex justify-center">
-              <Button
-                variant="secondary"
-                size="md"
-                disabled={loadingMore}
-                onClick={handleLoadMore}
-                data-testid="load-more-btn"
+          {totalPages > 1 && (
+            <nav
+              id="pagination"
+              aria-label="Pagination"
+              className="flex items-center justify-center gap-1.5 mt-6 mb-2"
+            >
+              <button
+                type="button"
+                disabled={safePage === 1}
+                onClick={() => handlePageSelect(safePage - 1)}
+                aria-label="Previous"
+                className="min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                {loadingMore ? 'Loading...' : 'Load more'}
-              </Button>
-            </div>
+                ‹
+              </button>
+              {Array.from({ length: totalPages }).map((_, idx) => {
+                const pageNum = idx + 1;
+                const isActive = pageNum === safePage;
+                return (
+                  <button
+                    key={pageNum}
+                    type="button"
+                    data-page={pageNum}
+                    onClick={() => handlePageSelect(pageNum)}
+                    className={cn(
+                      'min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold border transition-colors cursor-pointer',
+                      isActive
+                        ? 'bg-[var(--sd-accent)] text-[var(--sd-accent-text)] border-transparent'
+                        : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)]',
+                    )}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                disabled={safePage === totalPages}
+                onClick={() => handlePageSelect(safePage + 1)}
+                aria-label="Next"
+                className="min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                ›
+              </button>
+            </nav>
           )}
         </>
       )}

@@ -6,7 +6,7 @@ export const PUBLIC_MAX_LIMIT = 60;
 export const PUBLIC_RELATED_DEFAULT_LIMIT = 8;
 export const PUBLIC_RELATED_MAX_LIMIT = 24;
 
-export const PUBLIC_QUALITIES = ['all', '4k', '1080p', '720p', '480p', '360p'] as const;
+export const PUBLIC_QUALITIES = ['all', '4k', 'hd', '1080p', '720p', '480p', '360p'] as const;
 export type PublicQualityFilter = (typeof PUBLIC_QUALITIES)[number];
 
 export const PUBLIC_DURATIONS = ['all', 'short', 'medium', 'long'] as const;
@@ -42,6 +42,7 @@ export function parsePublicRelatedQuery(input: Record<string, unknown>): { limit
 export function qualityToMinHeight(quality: PublicQualityFilter): number | null {
   switch (quality) {
     case '4k': return 2160;
+    case 'hd': return 720;
     case '1080p': return 1080;
     case '720p': return 720;
     case '480p': return 480;

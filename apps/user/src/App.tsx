@@ -9,10 +9,13 @@ import {
 } from 'react-router-dom';
 import { ThemeProvider, useTheme } from './lib/theme.js';
 import { ToastProvider, useToast } from './lib/toast.js';
+import { PortalAuthProvider, usePortalAuth } from './lib/auth.js';
 import { buildSearchUrl, routeTitleForPath } from './lib/router.js';
 import { useOnlineStatus } from './lib/pwa.js';
 import { OfflineIndicator, PWAInstallButton } from './components/PwaControls.js';
+import { AuthModal } from './components/AuthModal.js';
 import { MainLayout } from './components/layout/MainLayout.js';
+import type { QuickFilterMode } from './components/layout/Navbar.js';
 import type { SidebarItem } from './components/layout/Sidebar.js';
 import type { FooterLink } from './components/layout/Footer.js';
 import {
@@ -32,19 +35,13 @@ import { NotFoundPage } from './pages/NotFoundPage.js';
 
 const WatchPage = lazy(() => import('./pages/WatchPage.js').then((m) => ({ default: m.WatchPage })));
 
-const FOOTER_LINKS: FooterLink[] = [
-  { label: 'Home', href: '/' },
-  { label: 'Trending', href: '/trending' },
-  { label: 'Top Rated', href: '/top-rated' },
-  { label: 'Settings', href: '/settings' },
-];
-
 function PortalShell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
+  const { user, openAuthModal } = usePortalAuth();
   const isOnline = useOnlineStatus();
 
   const urlQuery = searchParams.get('q') ?? '';
@@ -70,13 +67,71 @@ function PortalShell() {
   }, [showToast]);
   void isOnline;
 
+  const quickSort: QuickFilterMode = useMemo(() => {
+    const sortParam = searchParams.get('sort');
+    if (location.pathname === '/trending' || sortParam === 'popular') return 'trending';
+    if (location.pathname === '/top-rated' || sortParam === 'top') return 'top';
+    return null;
+  }, [location.pathname, searchParams]);
+
+  const hdOnly = useMemo(() => {
+    const q = searchParams.get('quality');
+    return q === 'hd' || q === '4k';
+  }, [searchParams]);
+
+  const handleQuickFilter = (type: 'trending' | 'top' | 'hd') => {
+    const isBrowseRoute =
+      location.pathname === '/' ||
+      location.pathname === '/trending' ||
+      location.pathname === '/top-rated' ||
+      location.pathname === '/search' ||
+      location.pathname.startsWith('/c/');
+
+    const params = new URLSearchParams(isBrowseRoute ? searchParams : '');
+
+    if (type === 'hd') {
+      if (hdOnly) {
+        params.delete('quality');
+      } else {
+        params.set('quality', 'hd');
+      }
+      const targetPath = isBrowseRoute ? location.pathname : '/';
+      const qs = params.toString();
+      navigate(qs ? `${targetPath}?${qs}` : targetPath);
+      return;
+    }
+
+    const mappedSort = type === 'trending' ? 'popular' : 'top';
+    if (quickSort === type) {
+      params.delete('sort');
+      const targetPath =
+        location.pathname === '/trending' || location.pathname === '/top-rated'
+          ? '/'
+          : isBrowseRoute
+            ? location.pathname
+            : '/';
+      const qs = params.toString();
+      navigate(qs ? `${targetPath}?${qs}` : targetPath);
+    } else {
+      params.set('sort', mappedSort);
+      const targetPath =
+        location.pathname === '/trending' || location.pathname === '/top-rated'
+          ? '/'
+          : isBrowseRoute
+            ? location.pathname
+            : '/';
+      const qs = params.toString();
+      navigate(qs ? `${targetPath}?${qs}` : targetPath);
+    }
+  };
+
   const navItems: SidebarItem[] = useMemo(
     () => [
       {
         id: 'home',
         label: 'Home',
         href: '/',
-        active: location.pathname === '/' || location.pathname.startsWith('/c/'),
+        active: location.pathname === '/',
         icon: <HomeIcon />,
       },
       {
@@ -87,11 +142,31 @@ function PortalShell() {
         icon: <TrendingIcon />,
       },
       {
-        id: 'top-rated',
-        label: 'Top Rated',
-        href: '/top-rated',
-        active: location.pathname === '/top-rated',
+        id: 'subscriptions',
+        label: 'Subscriptions',
+        href: '/c/Featured',
+        active: location.pathname === '/c/Featured',
         icon: <StarIcon />,
+      },
+      {
+        id: 'premium',
+        label: 'Premium',
+        href: '/c/Paid',
+        active: location.pathname === '/c/Paid',
+        accent: 'amber',
+        sectionBreakBefore: true,
+        icon: (
+          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8L12 2z" />
+          </svg>
+        ),
+      },
+      {
+        id: 'library',
+        label: 'Library',
+        href: '/history',
+        active: false,
+        icon: <BookmarkIcon />,
       },
       {
         id: 'history',
@@ -99,7 +174,6 @@ function PortalShell() {
         href: '/history',
         active: location.pathname === '/history',
         icon: <ClockIcon />,
-        sectionBreakBefore: true,
       },
       {
         id: 'watch-later',
@@ -127,10 +201,36 @@ function PortalShell() {
     [location.pathname],
   );
 
+  const footerLinks: FooterLink[] = useMemo(
+    () => [
+      { label: 'About', href: '/settings' },
+      { label: 'Premium', href: '/c/Paid' },
+      { label: 'Press', href: '/c/Featured' },
+      { label: 'Terms', href: '/settings' },
+      { label: 'Privacy', href: '/settings' },
+      { label: 'Contact', href: '/settings' },
+    ],
+    [],
+  );
+
   const handleSearchChange = (value: string) => {
     setSearchText(value);
-    if (!value && location.pathname === '/search') {
-      navigate('/');
+    const isBrowseRoute =
+      location.pathname === '/' ||
+      location.pathname === '/trending' ||
+      location.pathname === '/top-rated' ||
+      location.pathname === '/search' ||
+      location.pathname.startsWith('/c/');
+
+    if (isBrowseRoute) {
+      const next = new URLSearchParams(searchParams);
+      if (value.trim()) {
+        next.set('q', value);
+      } else {
+        next.delete('q');
+      }
+      next.delete('page');
+      setSearchParams(next, { replace: true });
     }
   };
 
@@ -148,6 +248,15 @@ function PortalShell() {
     showToast(`Theme switched to ${next === 'dark' ? 'Dark' : 'Light'}`, 'info');
   };
 
+  const handleUploadClick = () => {
+    if (user) {
+      window.location.assign('/admin/videos/new');
+      return;
+    }
+    showToast('Sign in to upload or manage videos', 'info');
+    openAuthModal();
+  };
+
   return (
     <MainLayout
       navItems={navItems}
@@ -157,8 +266,12 @@ function PortalShell() {
       theme={theme}
       onThemeToggle={handleThemeToggle}
       activePath={location.pathname}
+      quickSort={quickSort}
+      hdOnly={hdOnly}
+      onQuickFilter={handleQuickFilter}
+      onUploadClick={handleUploadClick}
       headerRight={<PWAInstallButton compact />}
-      footerLinks={FOOTER_LINKS}
+      footerLinks={footerLinks}
     >
       <Routes>
         <Route path="/" element={<BrowsePage mode="all" />} />
@@ -180,6 +293,7 @@ function PortalShell() {
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      <AuthModal />
       <OfflineIndicator />
     </MainLayout>
   );
@@ -190,7 +304,9 @@ export function App() {
     <ThemeProvider>
       <ToastProvider>
         <BrowserRouter>
-          <PortalShell />
+          <PortalAuthProvider>
+            <PortalShell />
+          </PortalAuthProvider>
         </BrowserRouter>
       </ToastProvider>
     </ThemeProvider>

@@ -32,6 +32,7 @@ import { analyticsRoutes } from './routes/analytics.js';
 import { aiRoutes } from './routes/ai.js';
 import { settingsRoutes } from './routes/settings.js';
 import { authRoutes, ensureDemoAccounts } from './routes/auth.js';
+import { ensureDemoCatalogSeeded } from './services/demo-catalog-seed.js';
 import { orgRoutes } from './routes/orgs.js';
 import { commentRoutes } from './routes/comments.js';
 import { invitationRoutes } from './routes/invitations.js';
@@ -286,6 +287,7 @@ const start = async () => {
   await bootstrapDefaultOrg();
   if (isDemoAuth) {
     await ensureDemoAccounts();
+    await ensureDemoCatalogSeeded();
   }
   try {
     await configureBucket();

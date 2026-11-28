@@ -74,3 +74,15 @@ Tracks what is **genuinely working right now** in StreamDock versus what is **sc
 - [x] PWA `manifest.webmanifest`, icons & service worker offline shell
 - [x] `Dockerfile` & root `package.json` updated to build/serve both `@hovod/user` and `@hovod/dashboard`
 - [x] Coolify single-domain & dual-domain documentation + full verification suite
+
+### Phase 06 — `StreamDock_UI.html` Forensic Audit & 100% UI Alignment (Completed & Verified)
+- [x] Seeded exact 30 reference videos (`DEMO_RAW_VIDEOS`) from `StreamDock_UI.html` (`Neon Nights: A Cinematic City Walk`, `Deep Focus — 3 Hour Lo-Fi Study Session`, `The Physics of a Perfect Free Kick`, etc.) with 16:9 thumbnails, durations, `4K`/`HD` badges, views, ratings (`85%`–`99%`), relative times, category tags, free/paid prices (`$2.99`–`$9.99`), and local `/demo-stream.webm` playback
+- [x] Sticky `h-14` top header with `#menuBtn`, `STREAMDOCK` crimson brand mark, centered live `#search` input (`/` shortcut + `#clearBtn`), `Trending` / `Top Rated` / `HD` quick filters, Upload button, Dark/Light theme switcher, and `SD` avatar badge
+- [x] Slide-out overlay `#drawer` (`Home`, `Trending`, `Subscriptions`, `Premium`, `Library`, `History`, `Watch Later`, `Liked Videos`, `Settings`) + sticky 16-category strip (`All`, `Newest`, `Popular`, `4K`, `Short`, `Free`, `Paid`, `Featured`, `Music`, `Gaming`, `Tech`, `Sports`, `Travel`, `Food`, `Science`, `Education`)
+- [x] 6-column responsive video grid (`#grid`, 12 cards per page), `#count` (`1–12 of 30 videos`) + `#sortLabel` status row, and numbered pagination (`#pagination`: `‹ 1 2 3 ›`)
+- [x] Full Watch View (`/watch/:playbackId`) with `"Now Playing"` header bar, interactive Paywall Overlay (`Premium Video`, `$4.99`, `#unlockBtn` `"Unlock Now"` -> `"Processing…"` -> `localStorage` unlock + `"<title>" unlocked!` Toast + `UNLOCKED • $4.99` badge), channel avatar initials, computed Like button, Save/Download/Share, crimson Rating progress bar, `#Tag` pills, Live Reactions, Comments, and Related Videos queue
+
+### Phase 07 — Unified Users/Admin Auth & Strict Dev vs. Production Separation (Completed & Verified)
+- [x] Unified Users & Admin Auth (`apps/user/src/lib/auth.tsx` + `apps/user/src/components/AuthModal.tsx` + `apps/dashboard/src/lib/auth.ts`) sharing `HttpOnly` session cookies (`POST /v1/auth/session`) while keeping Bearer JWTs strictly in JS memory
+- [x] Local/Dev Mode (`NODE_ENV=development` -> `authMode: 'demo'`): seeds Demo Admin (`admin@demo.streamdock.local`) and Demo User (`member@demo.streamdock.local`) plus 30-video demo catalog, and enables one-click Dev Demo Quick Login in both Users Portal (`/`) and Admin Login (`/admin/login`)
+- [x] Production Mode (`NODE_ENV=production` -> `authMode: 'production'`, automatically active on `npm start` and Docker/Coolify builds): disables all demo accounts, demo routes (`/v1/auth/demo-login`, `/local-storage*`), demo catalog seeding, and mock DB/S3/Redis fallbacks, requiring real `JWT_SECRET` (>=32 chars), `DATABASE_URL`, `REDIS_URL`, and `S3_*` infrastructure

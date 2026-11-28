@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 export const SESSION_COOKIE_NAME = 'streamdock_session';
 export const AUTH_CSRF_HEADER = 'x-requested-with';
 export const AUTH_CSRF_VALUE = 'streamdock-dashboard';
+export const AUTH_CSRF_USER_VALUE = 'streamdock-user';
 
 export type AuthMode = 'demo' | 'production';
 export type DemoRole = 'admin' | 'user';
@@ -155,5 +156,9 @@ export function isTrustedCookieRequest(
   }
 
   const csrfHeader = firstHeader(headers[AUTH_CSRF_HEADER])?.trim();
-  return originMatchesHost || csrfHeader === AUTH_CSRF_VALUE;
+  return (
+    originMatchesHost ||
+    csrfHeader === AUTH_CSRF_VALUE ||
+    csrfHeader === AUTH_CSRF_USER_VALUE
+  );
 }

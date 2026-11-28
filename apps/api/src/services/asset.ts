@@ -2,7 +2,7 @@ import { eq, and } from 'drizzle-orm';
 import { assets } from '@hovod/db';
 import { S3_PATHS } from '@hovod/db';
 import { db } from '../db.js';
-import { env, appUrl } from '../env.js';
+import { env, appUrl, isDemoAuth, isProduction } from '../env.js';
 import { NotFoundError } from '../middleware/error-handler.js';
 
 /**
@@ -30,6 +30,10 @@ export function getThumbnailUrl(assetId: string, status: string, customThumbnail
   // so the URL changes on every replacement — no extra cache-busting needed.
   if (customThumbnailKey) return `${env.S3_PUBLIC_BASE_URL}/${customThumbnailKey}`;
   if (status !== 'ready') return null;
+  if (isDemoAuth && !isProduction && /^demo-asset-\d+$/.test(assetId)) {
+    const idx = Number(assetId.replace('demo-asset-', ''));
+    if (idx > 0) return `https://picsum.photos/seed/tubex${idx}/640/360`;
+  }
   return `${env.S3_PUBLIC_BASE_URL}/${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${S3_PATHS.THUMBNAIL}`;
 }
 

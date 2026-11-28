@@ -5,6 +5,7 @@ import {
   HISTORY_STORAGE_KEY,
   LIKED_STORAGE_KEY,
   readLibraryEntries,
+  readUnlockedIds,
   WATCH_LATER_STORAGE_KEY,
   type LibraryEntry,
 } from '../lib/preferences.js';
@@ -47,9 +48,11 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
   const meta = LIBRARY_META[kind];
   const { showToast } = useToast();
   const [entries, setEntries] = useState<LibraryEntry[]>(() => readLibraryEntries(meta.key));
+  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => readUnlockedIds());
 
   useEffect(() => {
     setEntries(readLibraryEntries(meta.key));
+    setUnlockedIds(readUnlockedIds());
   }, [meta.key]);
 
   const handleClear = () => {
@@ -94,7 +97,7 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5">
           {entries.map((entry) => (
             <VideoCard
               key={entry.playbackId}
@@ -103,6 +106,15 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
                 title: entry.title,
                 thumbnailUrl: entry.thumbnailUrl,
                 durationSec: entry.durationSec,
+                durationLabel: entry.durationLabel,
+                qualityLabel: entry.qualityLabel,
+                channelName: entry.channelName,
+                viewsCount: entry.viewsCount,
+                rating: entry.rating,
+                timeAgo: entry.timeAgo,
+                price: entry.price,
+                paid: entry.paid,
+                unlocked: unlockedIds.has(entry.playbackId),
                 category: entry.category,
               }}
             />

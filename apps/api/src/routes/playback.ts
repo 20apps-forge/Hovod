@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, or, sql } from 'drizzle-orm';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import { assets, aiJobs, settings, ASSET_STATUS, ASSET_VISIBILITY, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
+import { assets, aiJobs, organizations, playbackSessions, renditions, settings, ASSET_STATUS, ASSET_VISIBILITY, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { s3PublicClient, getPresignedUrl } from '../s3.js';
@@ -9,6 +9,8 @@ import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { findAssetOrFail, getPlaybackUrls, getThumbnailUrl } from '../services/asset.js';
 import { verifyJwt } from '../services/cloud.js';
 import { readSessionCookie } from '../services/auth-session.js';
+import { extractDemoCatalogMeta } from '../services/demo-catalog-seed.js';
+import { formatMaxQualityLabel } from '../services/public-catalog.js';
 
 export function resolveViewerCanEditAsset(request: FastifyRequest, assetOrgId: string): boolean {
   const bearer = request.headers.authorization?.startsWith('Bearer ')
@@ -53,16 +55,56 @@ export async function playbackRoutes(app: FastifyInstance) {
     // (a metadata fetch is not a view — counting it here doubled every number).
 
     const playbackUrls = getPlaybackUrls(asset.id, asset.playbackId);
+    const demoMeta = extractDemoCatalogMeta(asset.metadata);
 
-    // Attach AI data if available
-    // Newest first: re-processing an asset inserts another ai_jobs row, and an
-    // unordered LIMIT 1 would keep serving the previous run's statuses.
-    const [aiJob] = await db
-      .select()
-      .from(aiJobs)
-      .where(eq(aiJobs.assetId, asset.id))
-      .orderBy(desc(aiJobs.createdAt))
-      .limit(1);
+    const [aiJob, renditionRows, viewRows, orgRows] = await Promise.all([
+      db
+        .select()
+        .from(aiJobs)
+        .where(eq(aiJobs.assetId, asset.id))
+        .orderBy(desc(aiJobs.createdAt))
+        .limit(1),
+      db
+        .select({ height: renditions.height, quality: renditions.quality })
+        .from(renditions)
+        .where(eq(renditions.assetId, asset.id)),
+      db
+        .select({ count: sql<number>`COUNT(*)` })
+        .from(playbackSessions)
+        .where(
+          and(
+            eq(playbackSessions.assetId, asset.id),
+            or(gte(playbackSessions.watchedSec, 1), gte(playbackSessions.maxPositionSec, 1))!,
+          ),
+        ),
+      asset.orgId
+        ? db
+            .select({ name: organizations.name })
+            .from(organizations)
+            .where(eq(organizations.id, asset.orgId))
+            .limit(1)
+        : Promise.resolve([]),
+    ]);
+
+    const latestAiJob = aiJob[0];
+    const maxHeight = renditionRows.sort((a, b) => b.height - a.height)[0]?.height ?? null;
+    const computedQuality = formatMaxQualityLabel(maxHeight);
+    const qualityLabel =
+      demoMeta.qualityLabel ||
+      (computedQuality === '1080p' || computedQuality === '1440p' || computedQuality === '720p'
+        ? 'HD'
+        : computedQuality) ||
+      'HD';
+    const liveViews = Number(viewRows[0]?.count ?? 0);
+    const views = (typeof demoMeta.views === 'number' ? demoMeta.views : 0) + liveViews;
+    const rating = typeof demoMeta.rating === 'number' ? demoMeta.rating : 95;
+    const price = typeof demoMeta.price === 'number' && demoMeta.price > 0 ? demoMeta.price : 0;
+    const tags = Array.isArray(demoMeta.tags) && demoMeta.tags.length > 0
+      ? demoMeta.tags
+      : asset.category
+        ? [asset.category]
+        : [];
+    const channelName = demoMeta.channelName || orgRows[0]?.name || 'StreamDock';
 
     const baseUrl = `${env.S3_PUBLIC_BASE_URL}/${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
 
@@ -78,12 +120,25 @@ export async function playbackRoutes(app: FastifyInstance) {
     return {
       data: {
         ...playbackUrls,
-        thumbnailUrl: getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
+        manifestUrl: demoMeta.externalStreamUrl || playbackUrls.manifestUrl,
+        thumbnailUrl:
+          demoMeta.externalThumbnailUrl ||
+          getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
         title: asset.title,
         description: asset.description ?? null,
         visibility: asset.visibility,
         category: asset.category ?? null,
         durationSec: asset.durationSec,
+        durationLabel: demoMeta.durationLabel ?? null,
+        timeAgoLabel: demoMeta.timeAgoLabel ?? null,
+        channelName,
+        qualityLabel,
+        views,
+        rating,
+        price,
+        paid: price > 0,
+        tags,
+        createdAt: asset.createdAt.toISOString(),
         canEdit,
         publicSettings,
         settings: {
@@ -91,12 +146,12 @@ export async function playbackRoutes(app: FastifyInstance) {
           theme: settingsRow?.theme ?? DEFAULT_SETTINGS.THEME,
           logoUrl: settingsRow?.logoKey ? `${env.S3_PUBLIC_BASE_URL}/${settingsRow.logoKey}` : null,
         },
-        ai: aiJob && aiJob.status !== 'skipped' ? {
-          status: aiJob.status,
-          subtitlesUrl: aiJob.subtitlesPath ? `${baseUrl}/${S3_PATHS.AI_SUBTITLES}` : null,
-          chaptersUrl: aiJob.chaptersPath ? `${baseUrl}/${S3_PATHS.AI_CHAPTERS}` : null,
-          transcriptUrl: aiJob.transcriptPath ? `${baseUrl}/${S3_PATHS.AI_TRANSCRIPT}` : null,
-          language: aiJob.language,
+        ai: latestAiJob && latestAiJob.status !== 'skipped' ? {
+          status: latestAiJob.status,
+          subtitlesUrl: latestAiJob.subtitlesPath ? `${baseUrl}/${S3_PATHS.AI_SUBTITLES}` : null,
+          chaptersUrl: latestAiJob.chaptersPath ? `${baseUrl}/${S3_PATHS.AI_CHAPTERS}` : null,
+          transcriptUrl: latestAiJob.transcriptPath ? `${baseUrl}/${S3_PATHS.AI_TRANSCRIPT}` : null,
+          language: latestAiJob.language,
         } : null,
       },
     };
@@ -120,6 +175,12 @@ export async function playbackRoutes(app: FastifyInstance) {
 
     const ps = asset.publicSettings as Record<string, boolean> | null;
     if (!ps?.allowDownload) throw new AppError(403, 'Download is not enabled for this video');
+
+    const demoMeta = extractDemoCatalogMeta(asset.metadata);
+    if (demoMeta.externalStreamUrl) {
+      return { data: { downloadUrl: demoMeta.externalStreamUrl } };
+    }
+
     if (!asset.sourceKey) throw new NotFoundError('No source file available');
 
     const command = new GetObjectCommand({

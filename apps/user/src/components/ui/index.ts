@@ -11,6 +11,7 @@ export { EmptyState, type EmptyStateProps } from './EmptyState.js';
 export { ToastStack, type ToastItem, type ToastVariant } from './Toast.js';
 export {
   CategoryStrip,
+  STREAM_DOCK_CATEGORIES,
   type CategoryStripProps,
   type CategoryTab,
 } from './CategoryStrip.js';
@@ -19,6 +20,8 @@ export {
   VideoCardSkeleton,
   formatDuration,
   formatViews,
+  formatPrice,
+  formatInitials,
   type VideoCardItem,
 } from './VideoCard.js';
 export * from './Icon.js';

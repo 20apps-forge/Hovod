@@ -4,6 +4,7 @@ export const THEME_STORAGE_KEY = 'streamdock_user_theme';
 export const HISTORY_STORAGE_KEY = 'streamdock_history';
 export const WATCH_LATER_STORAGE_KEY = 'streamdock_watch_later';
 export const LIKED_STORAGE_KEY = 'streamdock_liked';
+export const UNLOCKED_STORAGE_KEY = 'streamdock_unlocked';
 export const VIEWER_IDENTITY_STORAGE_KEY = 'streamdock_viewer_identity';
 
 export interface LibraryEntry {
@@ -11,7 +12,15 @@ export interface LibraryEntry {
   title: string;
   thumbnailUrl?: string | null;
   durationSec?: number | null;
+  durationLabel?: string | null;
+  qualityLabel?: string | null;
   category?: string | null;
+  channelName?: string | null;
+  viewsCount?: number | null;
+  rating?: number | null;
+  timeAgo?: string | null;
+  price?: number | null;
+  paid?: boolean | null;
   savedAt: number;
 }
 
@@ -39,6 +48,40 @@ export function writeStoredTheme(theme: ThemeMode, storage?: Pick<Storage, 'setI
     const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
     if (!target) return false;
     target.setItem(THEME_STORAGE_KEY, theme);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readUnlockedIds(storage?: Pick<Storage, 'getItem'>): Set<string> {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!target) return new Set();
+    const raw = target.getItem(UNLOCKED_STORAGE_KEY) || target.getItem('tubex_unlocked');
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((v) => String(v)));
+  } catch {
+    return new Set();
+  }
+}
+
+export function isVideoUnlocked(playbackId: string, storage?: Pick<Storage, 'getItem'>): boolean {
+  return readUnlockedIds(storage).has(playbackId);
+}
+
+export function unlockVideoId(
+  playbackId: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): boolean {
+  try {
+    const target = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!target) return false;
+    const set = readUnlockedIds(target);
+    set.add(playbackId);
+    target.setItem(UNLOCKED_STORAGE_KEY, JSON.stringify([...set]));
     return true;
   } catch {
     return false;

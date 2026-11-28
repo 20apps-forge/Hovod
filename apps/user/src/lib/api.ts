@@ -18,11 +18,17 @@ export interface PublicVideoItem {
   category: string | null;
   categorySlug: string | null;
   durationSec: number | null;
+  durationLabel?: string | null;
   thumbnailUrl: string | null;
   createdAt: string;
+  timeAgoLabel?: string | null;
   maxQuality: string | null;
   qualities: string[];
   views: number;
+  rating?: number;
+  price?: number;
+  paid?: boolean;
+  tags?: string[];
   reactionsCount: number;
   channelName: string | null;
 }
@@ -37,6 +43,7 @@ export interface PublicVideosResponse {
   data: PublicVideoItem[];
   pagination: {
     limit: number;
+    total?: number;
     hasMore: boolean;
     nextCursor: string | null;
   };
@@ -53,6 +60,16 @@ export interface PlaybackDetail {
   visibility?: string;
   category?: string | null;
   durationSec: number | null;
+  durationLabel?: string | null;
+  timeAgoLabel?: string | null;
+  channelName?: string | null;
+  qualityLabel?: string | null;
+  views?: number;
+  rating?: number;
+  price?: number;
+  paid?: boolean;
+  tags?: string[];
+  createdAt?: string;
   canEdit?: boolean;
   publicSettings?: {
     allowDownload: boolean;
@@ -221,7 +238,12 @@ export async function fetchPublicVideos(
   }
   return {
     data: body?.data ?? [],
-    pagination: body?.pagination ?? { limit: params.limit ?? 24, hasMore: false, nextCursor: null },
+    pagination: body?.pagination ?? {
+      limit: params.limit ?? 24,
+      total: (body?.data ?? []).length,
+      hasMore: false,
+      nextCursor: null,
+    },
   };
 }
 

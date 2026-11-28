@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getUserInitials, usePortalAuth } from '../lib/auth.js';
 import {
   clearLibraryEntries,
   HISTORY_STORAGE_KEY,
@@ -16,6 +17,7 @@ import { Badge, Button, Card, Divider, MoonIcon, SunIcon } from '../components/u
 export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
+  const { user, org, role, authMode, openAuthModal, logout } = usePortalAuth();
   const isOnline = useOnlineStatus();
   const { isInstalled } = usePWAInstall();
 
@@ -44,10 +46,58 @@ export function SettingsPage() {
     showToast(`${map.label} cleared`, 'success');
   };
 
+  const handleSignOut = async () => {
+    await logout();
+    showToast('Signed out', 'info');
+  };
+
   return (
     <div className="max-w-2xl space-y-3" data-testid="settings-page">
-      <Card>
+      <Card className="flex items-center justify-between gap-2">
         <h1 className="text-base font-medium text-[var(--sd-text)]">Settings</h1>
+        <Badge variant={authMode === 'demo' ? 'warning' : 'success'}>
+          {authMode === 'demo' ? 'DEV DEMO AUTH' : 'PRODUCTION AUTH'}
+        </Badge>
+      </Card>
+
+      <Card className="space-y-3" data-testid="settings-auth-card">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-[var(--sd-radius-md)] bg-[var(--sd-accent)] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+              {user ? getUserInitials(user.name || user.email) : 'SD'}
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[var(--sd-text)] truncate">
+                {user ? user.name : 'Guest Viewer'}
+              </p>
+              <p className="text-xs text-[var(--sd-text-muted)] truncate">
+                {user ? `${user.email}${org ? ` • ${org.name}` : ''}` : 'Not signed in'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {user && role && <Badge variant="accent">{role.toUpperCase()}</Badge>}
+            <Button
+              variant={user ? 'secondary' : 'primary'}
+              size="sm"
+              onClick={openAuthModal}
+              data-testid="settings-open-auth-btn"
+            >
+              {user ? 'Account' : 'Sign In'}
+            </Button>
+            {user && (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleSignOut}
+                data-testid="settings-signout-btn"
+              >
+                Sign Out
+              </Button>
+            )}
+          </div>
+        </div>
       </Card>
 
       <Card className="space-y-3">
