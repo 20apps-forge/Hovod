@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { normalizeCategorySlug } from '@hovod/db/constants';
 import {
   fetchPublicCategories,
   fetchPublicVideos,
@@ -7,11 +8,13 @@ import {
   type PublicCategoryItem,
   type PublicVideoItem,
 } from '../lib/api.js';
+import { usePortalAuth } from '../lib/auth.js';
 import { cn } from '../lib/cn.js';
-import { readUnlockedIds } from '../lib/preferences.js';
 import {
   buildCategoryUrl,
+  buildPageWindow,
   decodeCategoryParam,
+  encodePageOffsetCursor,
   parseBrowseParams,
   type SortMode,
 } from '../lib/router.js';
@@ -40,7 +43,6 @@ const DEFAULT_SORT_BY_MODE: Record<BrowseMode, SortMode> = {
   search: 'newest',
 };
 
-const FETCH_LIMIT = 60;
 const PER_PAGE = 12;
 
 export function BrowsePage({ mode }: BrowsePageProps) {
@@ -59,22 +61,28 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     return Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
   }, [searchParams]);
 
+  const { token } = usePortalAuth();
   const [serverCategories, setServerCategories] = useState<PublicCategoryItem[]>([]);
   const [videos, setVideos] = useState<PublicVideoItem[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => readUnlockedIds());
+  const cursorCacheRef = useRef<{ key: string; map: Map<number, string> }>({ key: '', map: new Map() });
 
   useEffect(() => {
-    const syncUnlocked = () => setUnlockedIds(readUnlockedIds());
-    window.addEventListener('storage', syncUnlocked);
-    window.addEventListener('focus', syncUnlocked);
-    return () => {
-      window.removeEventListener('storage', syncUnlocked);
-      window.removeEventListener('focus', syncUnlocked);
+    const handleFocusOrOnline = () => {
+      if (errorMsg) {
+        setReloadNonce((n) => n + 1);
+      }
     };
-  }, []);
+    window.addEventListener('focus', handleFocusOrOnline);
+    window.addEventListener('online', handleFocusOrOnline);
+    return () => {
+      window.removeEventListener('focus', handleFocusOrOnline);
+      window.removeEventListener('online', handleFocusOrOnline);
+    };
+  }, [errorMsg]);
 
   // Load real active public categories
   useEffect(() => {
@@ -85,9 +93,29 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     return () => controller.abort();
   }, [reloadNonce]);
 
-  // Load real public catalog matching route + filters
+  // Load real public catalog page matching route + filters + page cursor
   useEffect(() => {
     const controller = new AbortController();
+    const filterKey = JSON.stringify([
+      mode,
+      activeCategory,
+      filters.q,
+      filters.quality,
+      filters.duration,
+      filters.sort,
+      token ?? '',
+      reloadNonce,
+    ]);
+    if (cursorCacheRef.current.key !== filterKey) {
+      cursorCacheRef.current = { key: filterKey, map: new Map() };
+    }
+
+    const requestCursor =
+      currentPage <= 1
+        ? undefined
+        : cursorCacheRef.current.map.get(currentPage) ??
+          encodePageOffsetCursor((currentPage - 1) * PER_PAGE);
+
     setLoading(true);
     setErrorMsg(null);
 
@@ -98,20 +126,38 @@ export function BrowsePage({ mode }: BrowsePageProps) {
         quality: filters.quality,
         duration: filters.duration,
         sort: filters.sort,
-        limit: FETCH_LIMIT,
+        limit: PER_PAGE,
+        cursor: requestCursor,
       },
       controller.signal,
     )
       .then((res) => {
+        if (res.pagination.nextCursor) {
+          cursorCacheRef.current.map.set(currentPage + 1, res.pagination.nextCursor);
+        }
+        const computedTotal =
+          typeof res.pagination.total === 'number'
+            ? res.pagination.total
+            : (currentPage - 1) * PER_PAGE + res.data.length + (res.pagination.hasMore ? 1 : 0);
+
         setVideos(res.data);
-        setUnlockedIds(readUnlockedIds());
+        setTotalItems(computedTotal);
         setLoading(false);
+
+        const maxPage = Math.max(1, Math.ceil(computedTotal / PER_PAGE));
+        if (currentPage > maxPage && res.data.length === 0) {
+          const next = new URLSearchParams(searchParams);
+          if (maxPage === 1) next.delete('page');
+          else next.set('page', String(maxPage));
+          setSearchParams(next, { replace: true });
+        }
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         const msg = err instanceof Error ? err.message : 'Failed to load videos';
         setErrorMsg(msg);
         setVideos([]);
+        setTotalItems(0);
         setLoading(false);
       });
 
@@ -123,7 +169,11 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     filters.quality,
     filters.duration,
     filters.sort,
+    currentPage,
+    token,
     reloadNonce,
+    searchParams,
+    setSearchParams,
   ]);
 
   const categoryTabs: CategoryTab[] = useMemo(() => {
@@ -131,31 +181,30 @@ export function BrowsePage({ mode }: BrowsePageProps) {
       slug: name,
       label: name,
     }));
-    const existingLower = new Set(tabs.map((t) => t.slug.toLowerCase()));
+    const existingNormalized = new Set(tabs.map((t) => normalizeCategorySlug(t.slug)));
     for (const c of serverCategories) {
-      if (!existingLower.has(c.name.toLowerCase()) && !existingLower.has(c.slug.toLowerCase())) {
+      const normalized = normalizeCategorySlug(c.slug || c.name);
+      if (!existingNormalized.has(normalized)) {
         tabs.push({ slug: c.name, label: c.name, count: c.count });
-        existingLower.add(c.name.toLowerCase());
+        existingNormalized.add(normalized);
       }
     }
-    if (
-      activeCategory !== 'All' &&
-      !tabs.some((tab) => tab.slug.toLowerCase() === activeCategory.toLowerCase())
-    ) {
+    const normalizedActive = normalizeCategorySlug(activeCategory);
+    if (activeCategory !== 'All' && !existingNormalized.has(normalizedActive)) {
       tabs.push({ slug: activeCategory, label: activeCategory });
     }
     return tabs;
   }, [serverCategories, activeCategory]);
 
-  const totalItems = videos.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * PER_PAGE;
-  const pageItems = videos.slice(startIndex, startIndex + PER_PAGE);
+  const pageItems = videos;
+  const pageNumbers = useMemo(() => buildPageWindow(safePage, totalPages), [safePage, totalPages]);
 
   const countText = loading
     ? 'Loading videos…'
-    : totalItems > 0
+    : totalItems > 0 && pageItems.length > 0
       ? `${startIndex + 1}–${startIndex + pageItems.length} of ${totalItems} videos`
       : '0 videos';
 
@@ -190,20 +239,92 @@ export function BrowsePage({ mode }: BrowsePageProps) {
     }
   };
 
+  const isTrendingActive = mode === 'trending' || filters.sort === 'popular';
+  const isTopActive = mode === 'top-rated' || filters.sort === 'top';
+  const isHdActive = filters.quality === 'hd' || filters.quality === '4k';
+
+  const handleMobileQuickToggle = (kind: 'trending' | 'top' | 'hd') => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('page');
+    if (kind === 'hd') {
+      if (isHdActive) {
+        next.delete('quality');
+      } else {
+        next.set('quality', 'hd');
+      }
+      setSearchParams(next);
+      return;
+    }
+    const targetSort = kind === 'trending' ? 'popular' : 'top';
+    const currentlyActive = kind === 'trending' ? isTrendingActive : isTopActive;
+    if (currentlyActive) {
+      next.delete('sort');
+      if (mode === 'trending' || mode === 'top-rated') {
+        const qs = next.toString();
+        navigate(qs ? `/?${qs}` : '/');
+        return;
+      }
+    } else {
+      next.set('sort', targetSort);
+    }
+    setSearchParams(next);
+  };
+
   return (
     <div data-testid={`browse-page-${mode}`}>
       <CategoryStrip
         categories={categoryTabs}
         activeSlug={activeCategory}
         onSelect={handleCategorySelect}
-        className="-mx-3 sm:-mx-4 -mt-3 sm:-mt-4 mb-3 sm:mb-4"
+        className="-mx-2.5 sm:-mx-3.5 lg:-mx-4 -mt-2.5 sm:-mt-3 lg:-mt-4 mb-2.5 sm:mb-3"
       />
 
-      <div className="flex items-center justify-between mb-2.5">
-        <p id="count" className="text-[11px] text-[var(--sd-text-subtle)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <p id="count" className="text-[11px] text-[var(--sd-text-subtle)] tabular-nums">
           {countText}
         </p>
-        <p id="sortLabel" className="text-[11px] text-[var(--sd-text-subtle)] hidden sm:block">
+
+        {/* Quick Filter Chips (< 768px) */}
+        <div className="flex md:hidden items-center gap-1">
+          <button
+            type="button"
+            onClick={() => handleMobileQuickToggle('trending')}
+            className={cn(
+              'h-6 px-2 rounded-[var(--sd-radius-sm)] border text-[10px] font-semibold tracking-wide whitespace-nowrap transition-colors cursor-pointer',
+              isTrendingActive
+                ? 'bg-[var(--sd-accent)] text-[var(--sd-accent-text)] border-transparent'
+                : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)]',
+            )}
+          >
+            Trending
+          </button>
+          <button
+            type="button"
+            onClick={() => handleMobileQuickToggle('top')}
+            className={cn(
+              'h-6 px-2 rounded-[var(--sd-radius-sm)] border text-[10px] font-semibold tracking-wide whitespace-nowrap transition-colors cursor-pointer',
+              isTopActive
+                ? 'bg-[var(--sd-accent)] text-[var(--sd-accent-text)] border-transparent'
+                : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)]',
+            )}
+          >
+            Top Rated
+          </button>
+          <button
+            type="button"
+            onClick={() => handleMobileQuickToggle('hd')}
+            className={cn(
+              'h-6 px-2 rounded-[var(--sd-radius-sm)] border text-[10px] font-semibold tracking-wide whitespace-nowrap transition-colors cursor-pointer',
+              isHdActive
+                ? 'bg-[var(--sd-accent)] text-[var(--sd-accent-text)] border-transparent'
+                : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)]',
+            )}
+          >
+            HD
+          </button>
+        </div>
+
+        <p id="sortLabel" className="text-[11px] text-[var(--sd-text-subtle)] hidden md:block">
           {sortLabelText}
         </p>
       </div>
@@ -225,14 +346,14 @@ export function BrowsePage({ mode }: BrowsePageProps) {
       {loading ? (
         <div
           id="grid"
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5"
+          className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6 gap-x-2.5 sm:gap-x-3 lg:gap-x-3.5 gap-y-3.5 sm:gap-y-4 lg:gap-y-5"
         >
           {Array.from({ length: PER_PAGE }).map((_, i) => (
             <VideoCardSkeleton key={i} />
           ))}
         </div>
       ) : pageItems.length === 0 && !errorMsg ? (
-        <div className="py-20 text-center">
+        <div className="py-16 sm:py-20 text-center">
           <p className="text-[var(--sd-text-muted)] text-sm font-semibold">No videos found</p>
           <p className="text-[var(--sd-text-subtle)] text-xs mt-1">
             Try a different search or category
@@ -242,7 +363,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
         <>
           <div
             id="grid"
-            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3.5 gap-y-5"
+            className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6 gap-x-2.5 sm:gap-x-3 lg:gap-x-3.5 gap-y-3.5 sm:gap-y-4 lg:gap-y-5"
           >
             {pageItems.map((v) => (
               <VideoCard
@@ -261,7 +382,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
                   channelName: v.channelName,
                   price: v.price,
                   paid: v.paid,
-                  unlocked: unlockedIds.has(v.playbackId),
+                  unlocked: Boolean(v.unlocked),
                 }}
               />
             ))}
@@ -271,19 +392,18 @@ export function BrowsePage({ mode }: BrowsePageProps) {
             <nav
               id="pagination"
               aria-label="Pagination"
-              className="flex items-center justify-center gap-1.5 mt-6 mb-2"
+              className="flex flex-wrap items-center justify-center gap-1.5 mt-5 sm:mt-6 mb-2 tabular-nums"
             >
               <button
                 type="button"
                 disabled={safePage === 1}
                 onClick={() => handlePageSelect(safePage - 1)}
                 aria-label="Previous"
-                className="min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="min-w-[34px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 ‹
               </button>
-              {Array.from({ length: totalPages }).map((_, idx) => {
-                const pageNum = idx + 1;
+              {pageNumbers.map((pageNum) => {
                 const isActive = pageNum === safePage;
                 return (
                   <button
@@ -292,7 +412,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
                     data-page={pageNum}
                     onClick={() => handlePageSelect(pageNum)}
                     className={cn(
-                      'min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold border transition-colors cursor-pointer',
+                      'min-w-[34px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold border transition-colors cursor-pointer',
                       isActive
                         ? 'bg-[var(--sd-accent)] text-[var(--sd-accent-text)] border-transparent'
                         : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)]',
@@ -307,7 +427,7 @@ export function BrowsePage({ mode }: BrowsePageProps) {
                 disabled={safePage === totalPages}
                 onClick={() => handlePageSelect(safePage + 1)}
                 aria-label="Next"
-                className="min-w-[32px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="min-w-[34px] h-8 px-2 rounded-[var(--sd-radius-lg)] text-xs font-semibold bg-[var(--sd-surface)] border border-[var(--sd-border)] text-[var(--sd-text-muted)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 ›
               </button>

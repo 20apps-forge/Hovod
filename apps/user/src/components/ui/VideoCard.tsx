@@ -62,7 +62,7 @@ export function VideoCard({ item, className }: { item: VideoCardItem; className?
     (typeof item.durationSec === 'number' && item.durationSec > 0
       ? formatDuration(item.durationSec)
       : null);
-  const ratingVal = typeof item.rating === 'number' ? item.rating : 95;
+  const ratingVal = typeof item.rating === 'number' && Number.isFinite(item.rating) ? item.rating : null;
 
   return (
     <Link
@@ -113,35 +113,39 @@ export function VideoCard({ item, className }: { item: VideoCardItem; className?
             FREE
           </span>
         ) : isUnlocked ? (
-          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-success)] text-white text-[10px] font-semibold tracking-wide">
+          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-success)] text-white text-[10px] font-semibold tracking-wide tabular-nums">
             ✓ {formatPrice(item.price)}
           </span>
         ) : (
-          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-warning)] text-[#0f0f0f] text-[10px] font-semibold tracking-wide">
+          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-warning)] text-[#0f0f0f] text-[10px] font-semibold tracking-wide tabular-nums">
             {formatPrice(item.price)}
           </span>
         )}
 
         {/* Bottom-right duration badge */}
         {durationText && (
-          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-black/85 text-white text-[10px] font-semibold tracking-wide">
+          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-[var(--sd-radius-sm)] bg-black/85 text-white text-[10px] font-semibold tracking-wide tabular-nums">
             {durationText}
           </span>
         )}
       </div>
 
-      <h3 className="mt-2 text-[13px] font-semibold leading-snug line-clamp-2 text-[var(--sd-text)] group-hover:text-[var(--sd-accent)] transition-colors">
+      <h3 className="mt-1.5 sm:mt-2 text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2 text-[var(--sd-text)] group-hover:text-[var(--sd-accent)] transition-colors">
         {item.title}
       </h3>
 
-      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--sd-text-muted)]">
+      <div className="mt-1 flex items-center gap-1 sm:gap-1.5 text-[10.5px] sm:text-[11px] text-[var(--sd-text-muted)] tabular-nums">
         <span className="truncate">{formatViews(item.viewsCount)}</span>
-        <span className="opacity-40">•</span>
-        <span>{ratingVal}%</span>
+        {ratingVal !== null && (
+          <>
+            <span className="opacity-40">•</span>
+            <span className="shrink-0">{ratingVal}%</span>
+          </>
+        )}
         {item.timeAgo && (
           <>
             <span className="opacity-40">•</span>
-            <span className="whitespace-nowrap">{item.timeAgo}</span>
+            <span className="whitespace-nowrap shrink-0">{item.timeAgo}</span>
           </>
         )}
       </div>

@@ -107,14 +107,14 @@ export function buildSessionCookie(
   opts: { secure: boolean; maxAgeSec?: number },
 ): string {
   const maxAge = opts.maxAgeSec ?? 24 * 60 * 60;
-  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/v1/auth; Max-Age=${maxAge}; HttpOnly`;
+  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/v1; Max-Age=${maxAge}; HttpOnly`;
   return opts.secure
     ? `${base}; Secure; SameSite=None; Partitioned`
     : `${base}; SameSite=Lax`;
 }
 
 export function buildClearSessionCookie(opts: { secure: boolean }): string {
-  const base = `${SESSION_COOKIE_NAME}=; Path=/v1/auth; Max-Age=0; HttpOnly`;
+  const base = `${SESSION_COOKIE_NAME}=; Path=/v1; Max-Age=0; HttpOnly`;
   return opts.secure
     ? `${base}; Secure; SameSite=None; Partitioned`
     : `${base}; SameSite=Lax`;

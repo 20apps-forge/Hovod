@@ -66,6 +66,7 @@ test('parseApiEnv strictly rejects production mode when JWT_SECRET or real DB/Re
     REDIS_URL: 'redis://redis.internal:6379',
     S3_ENDPOINT: 'https://s3.internal',
     S3_BUCKET: 'streamdock-prod',
+    S3_PUBLIC_BASE_URL: 'https://cdn.streamdock.example',
     S3_ACCESS_KEY_ID: 'prod-access-key',
     S3_SECRET_ACCESS_KEY: 'prod-secret-key',
   });

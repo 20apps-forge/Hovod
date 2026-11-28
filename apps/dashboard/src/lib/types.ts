@@ -7,6 +7,9 @@ export interface Asset {
   status: string;
   visibility?: AssetVisibility;
   category?: string | null;
+  priceCents?: number;
+  currency?: string;
+  tags?: string[] | null;
   playbackId: string;
   sourceType: string;
   createdAt: string;

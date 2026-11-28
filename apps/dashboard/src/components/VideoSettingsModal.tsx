@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { SUGGESTED_VIDEO_CATEGORIES } from '@hovod/db/constants';
 import type { AssetDetail, AssetPublicSettings, AssetVisibility } from '../lib/types.js';
 import { api } from '../lib/api.js';
 import { Modal } from './Modal.js';
@@ -12,16 +13,7 @@ const DEFAULT_SETTINGS: AssetPublicSettings = {
   showComments: true,
 };
 
-const SUGGESTED_CATEGORIES = [
-  'Technology',
-  'Tutorials',
-  'Education',
-  'Design',
-  'Gaming',
-  'Music',
-  'Entertainment',
-  'Documentary',
-];
+const SUGGESTED_CATEGORIES = SUGGESTED_VIDEO_CATEGORIES;
 
 interface VideoSettingsModalProps {
   open: boolean;
@@ -45,11 +37,17 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
   const ps = asset.publicSettings ?? DEFAULT_SETTINGS;
   const initialVisibility: AssetVisibility = asset.visibility ?? 'public';
   const initialCategory = asset.category ?? '';
+  const initialPriceCents = typeof asset.priceCents === 'number' && asset.priceCents > 0 ? asset.priceCents : 0;
+  const initialPriceInput = initialPriceCents > 0 ? (initialPriceCents / 100).toFixed(2) : '';
+  const initialTags = Array.isArray(asset.tags) ? asset.tags : [];
+  const initialTagsInput = initialTags.join(', ');
 
   const [title, setTitle] = useState(asset.title);
   const [description, setDescription] = useState(asset.description ?? '');
   const [visibility, setVisibility] = useState<AssetVisibility>(initialVisibility);
   const [category, setCategory] = useState(initialCategory);
+  const [priceInput, setPriceInput] = useState(initialPriceInput);
+  const [tagsInput, setTagsInput] = useState(initialTagsInput);
   const [allowDownload, setAllowDownload] = useState(ps.allowDownload);
   const [showTranscript, setShowTranscript] = useState(ps.showTranscript);
   const [showChapters, setShowChapters] = useState(ps.showChapters);
@@ -58,11 +56,27 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
   const [error, setError] = useState('');
 
   const trimmedCategory = category.trim();
+  const parsedPriceNumber = priceInput.trim() === '' ? 0 : Number(priceInput);
+  const priceValid =
+    priceInput.trim() === '' ||
+    (Number.isFinite(parsedPriceNumber) && parsedPriceNumber >= 0 && parsedPriceNumber <= 9999.99);
+  const nextPriceCents = priceValid ? Math.round(parsedPriceNumber * 100) : initialPriceCents;
+  const nextTags = tagsInput
+    .split(',')
+    .map((s) => s.trim().replace(/^#+/, '').slice(0, 40).trim())
+    .filter(Boolean)
+    .filter((tag, idx, arr) => arr.findIndex((t2) => t2.toLowerCase() === tag.toLowerCase()) === idx)
+    .slice(0, 12);
+  const tagsChanged = JSON.stringify(nextTags) !== JSON.stringify(initialTags);
+  const priceChanged = nextPriceCents !== initialPriceCents;
+
   const hasChanges =
     title !== asset.title ||
     description !== (asset.description ?? '') ||
     visibility !== initialVisibility ||
     trimmedCategory !== initialCategory ||
+    priceChanged ||
+    tagsChanged ||
     allowDownload !== ps.allowDownload ||
     showTranscript !== ps.showTranscript ||
     showChapters !== ps.showChapters ||
@@ -70,6 +84,10 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
 
   const handleSave = useCallback(async () => {
     if (!hasChanges || saving) return;
+    if (!priceValid) {
+      setError('Price must be between $0.00 and $9999.99');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -78,6 +96,13 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
       if (description !== (asset.description ?? '')) body.description = description;
       if (visibility !== initialVisibility) body.visibility = visibility;
       if (trimmedCategory !== initialCategory) body.category = trimmedCategory || null;
+      if (priceChanged) {
+        body.priceCents = nextPriceCents;
+        body.currency = asset.currency || 'usd';
+      }
+      if (tagsChanged) {
+        body.tags = nextTags;
+      }
       if (
         allowDownload !== ps.allowDownload ||
         showTranscript !== ps.showTranscript ||
@@ -96,7 +121,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
       setError(err instanceof Error ? err.message : t.common.somethingWentWrong);
       setSaving(false);
     }
-  }, [hasChanges, saving, title, description, visibility, initialVisibility, trimmedCategory, initialCategory, asset, allowDownload, showTranscript, showChapters, showComments, ps, onSaved, onClose, t]);
+  }, [hasChanges, saving, priceValid, title, description, visibility, initialVisibility, trimmedCategory, initialCategory, priceChanged, nextPriceCents, tagsChanged, nextTags, asset, allowDownload, showTranscript, showChapters, showComments, ps, onSaved, onClose, t]);
 
   const visibilityOptions: Array<{ value: AssetVisibility; label: string; desc: string }> = [
     { value: 'public', label: t.videoSettings.visibilityPublic, desc: t.videoSettings.visibilityPublicDesc },
@@ -165,6 +190,48 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
           </div>
         </div>
 
+        {/* Price & Tags */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-2" htmlFor="video-settings-price">
+              Price (USD)
+            </label>
+            <input
+              id="video-settings-price"
+              data-testid="video-settings-price"
+              type="number"
+              min="0"
+              max="9999.99"
+              step="0.01"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              placeholder="0.00 (Free)"
+              className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors tabular-nums"
+            />
+            <p className="text-[11px] text-zinc-500 mt-1">
+              Leave blank or 0 for free access
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-2" htmlFor="video-settings-tags">
+              Tags
+            </label>
+            <input
+              id="video-settings-tags"
+              data-testid="video-settings-tags"
+              type="text"
+              maxLength={320}
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder="Featured, 4K, Tutorial"
+              className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
+            />
+            <p className="text-[11px] text-zinc-500 mt-1">
+              Comma-separated tags
+            </p>
+          </div>
+        </div>
+
         {/* Description */}
         <div>
           <label className="block text-xs font-medium text-zinc-400 mb-2">{t.videoSettings.description}</label>
@@ -221,6 +288,7 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
           <button
             onClick={handleSave}
             disabled={!hasChanges || saving}
+            data-testid="video-settings-save"
             className="h-9 px-4 text-sm font-medium rounded-lg bg-accent-600 text-white hover:bg-accent-500 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {saving ? t.common.saving : t.common.saveChanges}

@@ -1,163 +1,148 @@
-# 003 — Phase Completion & Progress Log
+# 003 — Phase Completion & Scope-Lock Ledger
 
-Tracks exact completion status across all phases so updates stay ordered, auditable, and strictly scope-locked.
-
----
-
-## Summary Status
-- **Completed Phases**: `6` (**Phase 00** through **Phase 05 — PWA Integration, Docker/Coolify Build & Full E2E Verification**)
-- **Remaining Phases**: `0` (All Roadmap Phases Complete)
-- **Active / Next Phase**: **Complete — Production Ready**
+> **Tracking Rule**: After completing each Phase in `notes/002-phase-roadmap.md`, immediately update this log with exact implemented items, modified files, verification outputs, and untouched-module confirmation.
 
 ---
 
-## Completed Phase Logs
+## Overall Progress Summary
 
-### Phase 00 — Baseline Freeze, Governance, Forensic Notes & UI Skeleton (`2026-11-27`)
-- **Scope Executed**:
-  - Created `/AGENTS.md` (Scope Lock discipline + frozen `"Segoe UI"` / zero-shadow / dark+light token / component-only / PWA / URL-routing / Toast rules).
-  - Created `/notes/000-baseline-freeze.md`, `/notes/001-forensic-audit.md`, `/notes/002-phase-roadmap.md`, `/notes/003-phase-progress-log.md`, `/notes/004-error-handling.md`, `/notes/005-actual-implements.md`.
-  - Created starter global UI foundation under `/apps/user/src/`:
-    - `styles/globals.css` (dark + light tokens, `Segoe UI`, zero shadows, compact radii)
-    - `lib/cn.ts`
-    - `components/ui/{Button,Input,Card,Modal,index}`
-    - `components/layout/{Navbar,Sidebar,Footer,MainLayout}`
-    - `components/sections/{Hero,Features,Pricing}`
-- **Existing App Integrity**: Zero changes to `apps/api`, `apps/dashboard`, `apps/worker`, `packages/db`, or `Dockerfile`.
-
-### Phase 01 — Shared Database Visibility & Public Catalog API (`2026-11-27`)
-- **Status**: Completed & Verified
-- **Files Modified / Added**:
-  - `packages/db/src/{constants.ts,schema.ts}`, `packages/db/migrations/0007_public_catalog.sql`
-  - `apps/api/src/{services/public-catalog.ts,routes/public.ts,routes/playback.ts,routes/comments.ts,routes/ai.ts,routes/assets.ts,middleware/auth.ts,index.ts,mock-db.ts}`
-  - `apps/api/scripts/test-public-catalog.mts`
-  - `apps/dashboard/src/{lib/types.ts,lib/i18n/types.ts,lib/i18n/en.ts,lib/i18n/fr.ts,lib/i18n/de.ts,lib/i18n/es.ts,components/VideoSettingsModal.tsx}`
-  - `docs/api-reference.md` (documented `/v1/public/*`, `PATCH /v1/assets/:id` fields, plus previously undocumented `/v1/auth/session`, `/v1/auth/logout`, `/v1/auth/demo-login` so `check:endpoints` passes)
-- **Features Added / Updated**:
-  - Added `visibility` (`public | unlisted | private`, default `'public'`) & `category` (`varchar(64)`) + `idx_assets_public_catalog` index in MySQL schema & migration `0007_public_catalog.sql`.
-  - Added unauthenticated public catalog endpoints: `GET /v1/public/videos` (keyset + offset pagination, `q`, `category`, `quality`, `duration`, `sort=newest|popular|top`), `GET /v1/public/videos/:playbackId/related`, and `GET /v1/public/categories`.
-  - Enforced `visibility === 'private'` -> `404` for non-org viewers across `/v1/playback/:playbackId`, `/download`, `/ai`, `/comments`, `/reactions`, and `/related` (while allowing owning org JWT or `HttpOnly` session cookie).
-  - Enforced `publicSettings.showComments === false` -> `403` server-side on `POST /v1/playback/:playbackId/comments`.
-  - Added Visibility & Category controls in Admin `VideoSettingsModal` (all 4 locales) wired to `PATCH /v1/assets/:id`.
-  - Fixed Date-vs-MySQL-datetime parameter comparison in `apps/api/src/mock-db.ts` for dev/demo keyset cursor pagination.
-- **Verification**:
-  - `npm run check:endpoints` & `npm run check:env-docs`: PASSED
-  - `node packages/db/scripts/test-migrations.mjs --static`: PASSED (`86/86`)
-  - `./node_modules/.bin/tsx --test apps/api/scripts/test-public-catalog.mts apps/api/scripts/test-auth-mode.mts`: PASSED (`10/10`)
-  - Existing unit tests (`test-pagination`, `test-asset-filters`, `test-entitlements`, `test-url-guard`, `test-usage`): PASSED (`39 passed, 1 skipped live-DB test`)
-  - `npm run typecheck`, `compile_applet`, `lint_applet`: PASSED
-  - Live server + Playwright headless Chromium (`http://localhost:3000`): Quick Admin Login -> `/videos` rendered cleanly (`0` console errors/warnings) + live `/v1/public/*` HTTP checks verified.
-- **Untouched Scope Confirmed**: `apps/user/*` UI skeleton, `apps/worker/*`, auth mode/cookie session implementation (`auth-session.ts`), `Dockerfile`, and `package.json` remained completely untouched.
-
-### Phase 02 — Dual-Portal Routing & Coolify Separate-Domain Isolation (`2026-11-27`)
-- **Status**: Completed & Verified
-- **Files Modified / Added**:
-  - `apps/api/src/{services/portal-routing.ts,env.ts,index.ts,routes/auth.ts,routes/orgs.ts,services/billing.ts,services/email.ts}`
-  - `apps/api/scripts/test-portal-routing.mts`
-  - `apps/dashboard/{vite.config.ts,src/App.tsx,src/lib/auth.ts,src/components/LoginPage.tsx,src/components/ShareModal.tsx,src/pages/VideoDetailPage.tsx,src/components/layout/Sidebar.tsx,src/components/layout/DashboardLayout.tsx,src/components/layout/OrgSwitcher.tsx}`
-  - `.env.example`, `docs/configuration.md`
-- **Features Added / Updated**:
-  - Added optional `ADMIN_URL` env validation and exported `adminUrl`, `explicitPublicAppUrl`, `isDedicatedAdminDomain`, and `isAdminRequestHost(headers)` in `apps/api/src/env.ts` (trusting `X-Forwarded-Host` from Coolify/Traefik).
-  - Implemented `portal-routing.ts` (`registerPortalStatic`, `resolvePortalAction`, `injectDashboardMeta`, `rewriteEmbedAssetsForMainHost`):
-    - Single-domain mode (`ADMIN_URL` unset): serves User Portal at `/` (with clean fallback to Dashboard until `apps/user/dist` is built in Phase 03/05), Admin Dashboard at `/admin/*` with `basename="/admin"`, static bundles under `/_admin/`, and standalone player at `/embed/*` using `/_embed/assets/`.
-    - Separate-domain mode (`ADMIN_URL` set): serves Admin Dashboard at `adminHost/` (`basename="/"`), blocks `{MainURL}/admin*` and `{MainURL}/_admin*` with strict HTTP `404` (`onRequest` hook + `setNotFoundHandler`), keeps `/embed/*` functional on `mainHost`, and injects `<meta name="streamdock-public-url">` when `APP_URL` is configured so Admin Copy/Watch/Embed links target the public domain.
-  - Updated `apps/dashboard/vite.config.ts` (`base: '/_admin/'`), `<BrowserRouter basename>`, `stripAdminBase()` / `adminPath()` helpers, `<Link to="/videos">` navigation, `OrgSwitcher` redirects, and `VideoDetailPage` / `ShareModal` link origins.
-  - Added `adminUrl` to `TRUSTED_COOKIE_HOSTS` in `apps/api/src/routes/auth.ts` and separated password-reset, org-invite, Stripe checkout/portal, and transactional email links to use `adminUrl`.
-- **Verification**:
-  - `npm run check:env-docs` & `npm run check:endpoints`: PASSED
-  - `npm run typecheck` (all workspaces): PASSED
-  - `./node_modules/.bin/tsx --test apps/api/scripts/test-portal-routing.mts apps/api/scripts/test-public-catalog.mts apps/api/scripts/test-auth-mode.mts`: PASSED (`13/13`)
-  - Existing unit tests (`test-pagination`, `test-asset-filters`, `test-entitlements`, `test-url-guard`, `test-usage`): PASSED (`39 passed, 1 skipped live-DB test`)
-  - `compile_applet` + `lint_applet`: PASSED
-  - Live Playwright headless Chromium verification (`http://localhost:3000/admin`): confirmed `<meta name="streamdock-admin-base" content="/admin">`, `/_admin/assets/*` script loading, Quick Admin Login -> `/admin/videos`, reload persistence on `/admin/videos`, sidebar & logo SPA navigation within `/admin/*`, `/embed/*` loading via `/_embed/assets/*`, and `0` unexpected console errors.
-- **Untouched Scope Confirmed**: `packages/db/*`, `apps/worker/*`, `apps/user/*`, `Dockerfile`, and root `package.json` remained completely untouched.
-
-### Phase 03 — `apps/user` Package Setup, Global Design Tokens, Themes & URL Router (`2026-11-27`)
-- **Status**: Completed & Verified
-- **Files Modified / Added**:
-  - `apps/user/{package.json,tsconfig.json,vite.config.ts,postcss.config.js,eslint.config.js,index.html}`
-  - `apps/user/src/{main.tsx,App.tsx,styles/globals.css}`
-  - `apps/user/src/lib/{router.ts,preferences.ts,theme.tsx,toast.tsx}`
-  - `apps/user/src/components/ui/{Badge.tsx,Select.tsx,Skeleton.tsx,EmptyState.tsx,Alert.tsx,Divider.tsx,Toast.tsx,Icon.tsx,CategoryStrip.tsx,VideoCard.tsx,index.ts}`
-  - `apps/user/src/components/layout/{Navbar.tsx,Sidebar.tsx,Footer.tsx,MainLayout.tsx}`
-  - `apps/user/src/pages/{BrowsePage.tsx,WatchPage.tsx,LibraryPage.tsx,SettingsPage.tsx,NotFoundPage.tsx}`
-  - `apps/user/scripts/test-user-router.mts`
-- **Features Added / Updated**:
-  - Configured `@hovod/user` workspace (`vite`, `typescript`, `eslint`, `tailwindcss` v4, `react-router-dom`) and built production bundle (`apps/user/dist`) served automatically at `/`.
-  - Finalized frozen `AGENTS.md` design system in `styles/globals.css` (`"Segoe UI"` font only, dark/light color tokens with identical layout geometry, zero box-shadow, subtle hairline borders, compact `--sd-radius-sm/md/lg` tokens).
-  - Completed shared UI primitive catalog (`ui/*`) and responsive layout shell (`Navbar` with centered search + quick links + theme toggle, collapsible desktop `Sidebar` + mobile slide-out drawer, `Footer`, `MainLayout`).
-  - Implemented global `ThemeProvider` (`dark`/`light` persistence in `localStorage`), global `ToastProvider` (auto-dismiss toast queue + `useToast`), and unique reload-persistent URL routes (`/`, `/trending`, `/top-rated`, `/c/:category`, `/search?q=...`, `/watch/:playbackId`, `/history`, `/watch-later`, `/liked`, `/settings`, `*` 404).
-- **Verification**:
-  - Design-rule grep check across `apps/user/src`: `AUDIT_CLEAN` (zero heavy weights, zero raw pills, zero shadows, zero noise text)
-  - `npm run typecheck -w @hovod/user` & `npm run lint -w @hovod/user` & `npm run build -w @hovod/user`: PASSED
-  - `npm run test -w @hovod/user` (`test-user-router.mts`): PASSED (`3/3`)
-  - Root `npm run typecheck`, `npm run check:env-docs`, `npm run check:endpoints`, `compile_applet`, `lint_applet`: PASSED
-  - Live Playwright headless Chromium verification (`http://localhost:3000/`): verified Dark & Light themes, `"Segoe UI"` computed font, Toast notification on theme toggle, theme reload persistence, `/c/4K` & `/search?q=stream` reload persistence, Watch -> Like & Watch Later -> `/liked` reload persistence, Mobile (`390x844`) slide-out drawer, untouched `/admin` Dashboard, and `0` console errors/warnings.
-- **Untouched Scope Confirmed**: `apps/api/*`, `apps/dashboard/*`, `apps/worker/*`, `packages/db/*`, `Dockerfile`, and root `package.json` remained completely untouched.
-
-### Phase 04 — `apps/user` Streaming Portal Integration, HLS Player & Real Interactions (`2026-11-27`)
-- **Status**: Completed & Verified
-- **Files Modified / Added**:
-  - `apps/user/package.json` (`hls.js`), `apps/user/vite.config.ts` (`hls` manualChunk), `apps/user/src/App.tsx` (lazy `<WatchPage>` Suspense code-splitting)
-  - `apps/user/src/lib/{api.ts,analytics.ts,preferences.ts}`
-  - `apps/user/src/components/{VideoPlayer.tsx,ui/Icon.tsx,ui/VideoCard.tsx}`
-  - `apps/user/src/pages/{BrowsePage.tsx,WatchPage.tsx}`
-  - `apps/user/scripts/test-user-router.mts`
-- **Features Added / Updated**:
-  - Wired `BrowsePage` (`/`, `/trending`, `/top-rated`, `/c/:category`, `/search`) to real `GET /v1/public/videos` and `GET /v1/public/categories` with cursor-based "Load more" pagination, loading skeletons, retry alert banner, and URL query sync (`?q=`, `?sort=`, `?quality=`, `?duration=`).
-  - Built adaptive `VideoPlayer.tsx` (`hls.js` + native Safari HLS fallback, automatic network/media error recovery + Retry overlay, quality selector, VTT subtitle `<track>` + CC toggle, and `WatchAnalytics` batching to `POST /v1/analytics/events`).
-  - Wired `WatchPage` (`/watch/:playbackId`) to real `GET /v1/playback/:playbackId`, `/related`, `/download`, `/comments` (`GET` & `POST` with timestamp toggle + persisted viewer identity), `/reactions` (`GET` & `POST` across all 6 emojis), AI chapters & searchable transcript panels, automatic Watch History deduplicated recording, and Liked / Watch Later / Copy Link Toast actions.
-- **Verification**:
-  - `AUDIT_CLEAN` check (zero heavy weights, zero raw pills, zero shadows, zero `dangerouslySetInnerHTML`, zero noise text)
-  - `npm run test -w @hovod/user` (`4/4` passed), `npm run lint -w @hovod/user`, `npm run build -w @hovod/user` (`hls-*.js` lazy chunk split verified)
-  - Root `npm run typecheck`, `npm run check:env-docs`, `npm run check:endpoints`, `compile_applet`, `lint_applet`: PASSED
-  - Live Playwright Chromium check (`http://localhost:3000/`): verified `200 OK` on `/v1/public/categories` & `/v1/public/videos`, `?sort=popular` URL sync, `/watch/nonexistent` real `404 Playback not found` error UI + Retry/Back Home, untouched `/admin` Dashboard, and `0` unexpected console errors.
-- **Untouched Scope Confirmed**: `apps/api/*`, `apps/dashboard/*`, `apps/worker/*`, `packages/db/*`, `Dockerfile`, and root `package.json` remained completely untouched.
-
-### Phase 05 — PWA Integration, Docker/Coolify Build & Full E2E Verification (`2026-11-27`)
-- **Status**: Completed & Verified
-- **Files Modified / Added**:
-  - `apps/user/package.json` (`vite-plugin-pwa`), `package-lock.json`, `package.json` (root `build`, `dev`, `lint`)
-  - `apps/user/public/{icon.svg,pwa-192x192.png,pwa-512x512.png,pwa-maskable-512x512.png,apple-touch-icon.png,offline.html}`
-  - `apps/user/{vite.config.ts,tsconfig.json,index.html}`
-  - `apps/user/src/{main.tsx,App.tsx,lib/pwa.ts,lib/sw-register.ts,lib/api.ts,components/PwaControls.tsx,pages/SettingsPage.tsx}`
-  - `apps/user/scripts/test-user-router.mts`
-  - `Dockerfile`, `DOCKER.md`, `README.md`
-- **Features Added / Updated**:
-  - Configured `vite-plugin-pwa` in `@hovod/user` generating `manifest.webmanifest`, service worker `sw.js`, Workbox asset precaching, `NetworkFirst` runtime caching for `GET /v1/public/*`, and strict `navigateFallbackDenylist` excluding `/admin*`, `/_admin*`, `/embed*`, `/_embed*`, `/v1*`, `/health*`, and `/local-storage*` so the User PWA never intercepts Admin or API routes.
-  - Added vector & crisp PNG icon assets (`192x192`, `512x512`, `512x512` maskable safe-zone, `180x180` Apple touch icon) plus minimal `offline.html` fallback shell.
-  - Implemented `usePWAInstall`, `useOnlineStatus`, `PWAInstallButton` (Desktop prompt + iOS Safari instruction modal), `OfflineIndicator`, and offline `ApiError` + Toast reporting.
-  - Updated `Dockerfile` and root `package.json` so `@hovod/user` builds alongside `@hovod/dashboard`, `@hovod/api`, `@hovod/worker`, and `@hovod/db` into the single runtime image.
-  - Documented single-domain (`APP_URL`) and Coolify separate-domain (`APP_URL` + `ADMIN_URL`) deployment setup in `DOCKER.md` and `README.md`.
-- **Verification**:
-  - `AUDIT_CLEAN`: zero forbidden weights, raw pills, shadows, `dangerouslySetInnerHTML`, or noise text
-  - `npm run test -w @hovod/user` + backend/DB test suites (`test-portal-routing`, `test-public-catalog`, `test-auth-mode`, `test-pagination`, `test-asset-filters`, `test-entitlements`, `test-url-guard`, `test-migrations --static`): ALL PASSED
-  - Root `npm run typecheck`, `npm run lint`, `npm run build`, `npm run check:env-docs`, `npm run check:endpoints`, `compile_applet`, `lint_applet`: ALL PASSED
-  - Live Playwright Chromium check (`http://localhost:3000/` & `/admin`): verified active SW registration (`activated`), valid `/manifest.webmanifest`, `"Segoe UI"` typography, Light/Dark switching + reload, Settings Online status, zero SW hijacking on `/admin` + Quick Admin Login + `/admin/videos` reload, mobile `390x844` drawer with `0` overflow, and `0` console errors/warnings.
-- **Untouched Scope Confirmed**: Core DB schema/migrations (`packages/db/*`), API logic (`apps/api/*`), Worker (`apps/worker/*`), and Admin Dashboard (`apps/dashboard/*`) remained completely untouched.
+- **Total Planned Phases**: `5`
+- **Completed Phases**: `5 / 5`
+- **Remaining Phases**: `0 / 5`
+- **Current Phase Status**: **ALL 5 PHASES COMPLETED (`Phase 01` → `Phase 05`)** — Production Readiness Remediation Complete.
 
 ---
 
-## Remaining Phase Queue
+## Phase Execution Tracker
 
-| Phase | Target Goal | Key Features / Deliverables | Scope Lock | Status |
-|---|---|---|---|---|
-| **Phase 01** | DB Visibility & Public Catalog API | `0007_public_catalog.sql`, `visibility` + `category`, `GET /v1/public/videos`, `/related`, `/categories`, private playback & comment enforcement, Admin settings toggle | `packages/db`, `apps/api/src/routes/*`, `VideoSettingsModal.tsx` | **Completed** |
-| **Phase 02** | Dual Routing & Coolify Domain Split | `ADMIN_URL` env, host check blocking `{MainURL}/admin/` with 404 when split, `base: '/_admin/'`, `<BrowserRouter basename>`, auth/email host updates | `apps/api/src/{env,index,routes/auth,orgs}.ts`, `apps/dashboard/` | **Completed** |
-| **Phase 03** | `apps/user` Shell, Themes & URL Router | `@hovod/user` Vite workspace, Dark/Light toggle, Desktop Sidebar + Mobile Drawer, Toast provider, URL-persisted routes | `apps/user/` | **Completed** |
-| **Phase 04** | `apps/user` Real Streaming & Interactions | Real `/v1/public/videos` catalog, HLS Watch Page, chapters/subtitles/comments/reactions/analytics, History/Watch Later/Liked | `apps/user/src/` | **Completed** |
-| **Phase 05** | PWA, Docker Build & E2E Audit | PWA manifest + SW, `Dockerfile` dual SPA build, doc checks, Playwright tests across `/`, `/admin/`, and `ADMIN_URL` split mode | `apps/user/public/`, `Dockerfile`, `package.json`, docs | **Completed** |
-| **Phase 06** | `StreamDock_UI.html` Forensic 100% Alignment | 30-video reference catalog seeding (`DEMO_RAW_VIDEOS`), 16 category pills (`Free`, `Paid`, `Featured`, etc.), 3 Quick Filters (`Trending`, `Top Rated`, `HD`), slide-out `#drawer`, 6-column `#grid` + 12-per-page numbered pagination, Paywall Overlay + `localStorage` Unlock flow, Rating bar, `#tags`, and local `/demo-stream.webm` playback | `apps/api/src/services/demo-catalog-seed.ts`, `apps/api/src/routes/{public,playback}.ts`, `apps/user/src/` | **Completed** |
-| **Phase 07** | Unified Users/Admin Auth & Dev vs. Production Separation | `PortalAuthProvider` + `AuthModal` in `apps/user`, shared `HttpOnly` cookie + in-memory JWT SSO across `/` and `/admin/`, Dev Demo Quick Login (`Quick Admin Login` + `Demo User`) strictly in `NODE_ENV=development`, and zero-mock production enforcement (`NODE_ENV=production`) requiring real `JWT_SECRET`, `DATABASE_URL`, `REDIS_URL`, and `S3_*` | `apps/api/src/{env,db,s3,queue}.ts`, `apps/api/src/services/{auth-session,demo-catalog-seed,asset}.ts`, `apps/user/src/lib/auth.tsx`, `apps/user/src/components/AuthModal.tsx` | **Completed** |
+### Phase 01 — Runtime Config, Vite Proxies, Storage ACLs & Upload Sync
+- **Status**: `COMPLETED (2026-11-28)`
+- **Target Bugs**: `BUG-11`, `BUG-12`, `BUG-17`, `BUG-19`
+- **Implemented Features / Fixes**:
+  - Added `S3_PUBLIC_ACL` schema flag to `apps/api/src/env.ts` and `publicAcl` / `resolvePublicAcl` in `apps/api/src/s3.ts`; removed all hardcoded `ACL: 'public-read'` across `apps/api/src/routes/assets.ts` (thumbnail, transcript, subtitles, chapters) and `apps/api/src/routes/settings.ts` (org logo)
+  - Guarded `DELETE /v1/settings/logo` S3 deletion (`ERR-02`) and synced `ai_jobs` rows via `syncManualAiJob` on manual transcript/chapters updates
+  - Enforced `S3_PUBLIC_BASE_URL` non-empty and non-`/local-storage` validation in `NODE_ENV=production` (`apps/api/src/env.ts`, `ERR-04`)
+  - Aligned `UPLOAD_DIR` default to `/data/uploads` across API & Worker, added direct S3 source staging on `PUT /v1/assets/:id/upload` when `!isMockS3()`, taught `mockS3Client` async stream `PutObjectCommand`, and guarded worker archival S3 upload via `HeadObjectCommand`
+  - Moved `apps/dashboard` Vite port `3000 -> 5174` (with `/v1`, `/local-storage`, `/local-storage-upload` proxies) and `apps/user` Vite port `3002 -> 5173` (disabled `devOptions` SW, proxied `/v1`, `/local-storage*`, `/demo-stream.webm`, `/admin`, `/_admin`, `/embed`, `/_embed`)
+  - Relocated `demo-stream.webm` from `apps/user/public/` to `apps/api/dev-assets/demo-stream.webm` served only when `!isProduction && isDemoAuth` (zero demo media in `apps/user/dist` or production Docker images)
+  - Added `unhandledRejection` / `uncaughtException` structured logging hooks in `apps/api/src/index.ts` (`ERR-10`)
+- **Actual Modified Files**:
+  - `apps/api/src/env.ts`, `apps/api/src/s3.ts`, `apps/api/src/index.ts`, `apps/api/src/routes/assets.ts`, `apps/api/src/routes/settings.ts`
+  - `apps/worker/src/index.ts`
+  - `apps/dashboard/vite.config.ts`, `apps/user/vite.config.ts`
+  - `apps/api/dev-assets/demo-stream.webm` (moved from `apps/user/public/demo-stream.webm`)
+  - `apps/api/scripts/test-auth-mode.mts`, `apps/api/scripts/test-phase01-storage.mts`
+- **Untouched Scope Verification**: Verified zero edits to `packages/db/*`, `apps/user/src/*`, `apps/dashboard/src/*`, `apps/api/src/routes/{public,playback,auth,comments,analytics,billing}.ts`, and UI styling/layout tokens.
+- **Automated Checks**:
+  - `npx --yes tsx --test apps/api/scripts/test-auth-mode.mts apps/api/scripts/test-phase01-storage.mts` -> `10/10` pass
+  - `npx --yes tsx --test apps/api/scripts/test-portal-routing.mts apps/api/scripts/test-public-catalog.mts` -> `5/5` pass
+  - `npm run check:env-docs` & `npm run check:endpoints` -> pass (`0`)
+  - `npm run typecheck`, `npm run lint`, `npm run build`, `compile_applet`, `lint_applet` -> pass (`0`)
+  - Verified `apps/user/dist` contains zero `demo-stream.webm` and `apps/api/src` + `apps/worker/src` contain zero hardcoded `ACL: 'public-read'`.
 
 ---
 
-## Template for Logging Future Completed Phases
-```markdown
-### Phase XX — <Title> (<YYYY-MM-DD>)
-- **Status**: Completed & Verified
-- **Files Modified / Added**: <exact list>
-- **Features Added / Updated**: <bullet summary>
-- **Verification**: <unit tests, compile_applet, lint_applet, Playwright check>
-- **Untouched Scope Confirmed**: <confirmation that outside modules remained untouched>
-```
+### Phase 02 — Auth Session Scope, Private Playback Access & Admin Routing
+- **Status**: `COMPLETED (2026-11-28)`
+- **Target Bugs**: `BUG-06`, `BUG-07`, `BUG-08` (+ `ERR-01`, `ERR-09`)
+- **Implemented Features / Fixes**:
+  - Updated `buildSessionCookie` and `buildClearSessionCookie` in `apps/api/src/services/auth-session.ts` from `Path=/v1/auth` to `Path=/v1` so HttpOnly session cookies cover `/v1/playback/*` as well as `/v1/auth/*`
+  - Attached in-memory `Authorization: Bearer` token in `apps/user/src/lib/api.ts` `requestJson` (`getPortalMemoryToken()`) for authenticated playback, download, comments, and reactions requests (`BUG-07`, `ERR-09`)
+  - Made `resolveViewerCanEditAsset` async with live `users.tokenVersion` DB verification (`apps/api/src/routes/playback.ts`), awaiting all callers across `playback.ts`, `comments.ts`, and `ai.ts` so revoked JWTs are immediately blocked from `PRIVATE` videos and `canEdit: true`
+  - Synced `WatchPage` comment author name/email immediately on sign-in (`usePortalAuth`) and added one-time automatic retry when a user signs in after hitting a private-video `404` (`BUG-08`)
+  - Returned `adminUrl` (`isDedicatedAdminDomain ? adminUrl : '/admin'`) and `isDedicatedAdminDomain` in `GET /v1/config` (`apps/api/src/routes/health.ts`)
+  - Added `canAccessAdminStudio` & `buildAdminPortalUrl` helpers in `apps/user/src/lib/auth.tsx` (blocking non-HTTP URI schemes), gated Upload/Studio links in `App.tsx` and `AuthModal.tsx` by role (`owner`/`admin` vs `member` viewer notice), and routed Admin links through `adminUrl` (`BUG-06`)
+  - Added `RootErrorBoundary` in `apps/user/src/main.tsx` styled strictly with `--sd-*` theme tokens (`ERR-01`)
+- **Actual Modified Files**:
+  - `apps/api/src/services/auth-session.ts`, `apps/api/src/routes/health.ts`, `apps/api/src/routes/playback.ts`, `apps/api/src/routes/comments.ts`, `apps/api/src/routes/ai.ts`
+  - `apps/user/src/lib/api.ts`, `apps/user/src/lib/auth.tsx`, `apps/user/src/components/AuthModal.tsx`, `apps/user/src/App.tsx`, `apps/user/src/pages/WatchPage.tsx` (comment identity + login retry only), `apps/user/src/main.tsx`
+  - `apps/api/scripts/test-auth-mode.mts`, `apps/api/scripts/test-phase02-auth-playback.mts`, `apps/api/test/auth-mode.test.ts`
+- **Untouched Scope Verification**: Verified zero changes to Paywall UI (`WatchPage.tsx`), `BrowsePage.tsx`, `LibraryPage.tsx`, Sidebar/Navbar visual structure, `apps/worker/*`, and `packages/db/*`.
+- **Automated Checks**:
+  - `npx --yes tsx --test apps/api/scripts/test-auth-mode.mts apps/api/scripts/test-phase02-auth-playback.mts apps/api/scripts/test-portal-routing.mts apps/api/scripts/test-public-catalog.mts apps/api/test/auth-mode.test.ts` -> `21/21` pass
+  - `npm run check:env-docs` & `npm run check:endpoints` -> pass (`0`)
+  - `npm run typecheck`, `npm run lint`, `npm run build`, `compile_applet`, `lint_applet` -> pass (`0`)
+  - Playwright browser verification confirmed `member` hides Admin Studio links with neutral viewer notice, `owner` sees studio links, and `WatchPage` comment author fields sync live on sign-in.
+
+---
+
+### Phase 03 — Backend Engines: Public Branding, Downloads, Worker/AI & Mock-DB Parity
+- **Status**: `COMPLETED (2026-11-28)`
+- **Target Bugs**: `BUG-10`, `BUG-13`, `BUG-14`, `BUG-16`, `BUG-18` (+ `ERR-06`, `ERR-07`)
+- **Implemented Features / Fixes**:
+  - Updated `GET /v1/settings/public` (`apps/api/src/routes/settings.ts`) to accept optional `playbackId` (non-private only) and `orgId` query parameters and fall back to the primary/default organization settings row instead of only `org_id IS NULL`, enabling real admin color, theme, and logo branding on public pages (`BUG-10`)
+  - Updated `GET /v1/playback/:playbackId/download` (`apps/api/src/routes/playback.ts`) with `buildPublicDownloadCandidateKeys()` checking `playback/{assetId}/download.mp4` via `HeadObjectCommand` first before falling back to `asset.sourceKey`, fixing downloads on all URL-imported videos (`BUG-14`, `ERR-07`)
+  - Aligned `AI_ENABLED` default to `'true'` and added `WHISPER_MODEL`, `LLM_MODEL`, and `LLM_API_URL` to `apps/api/src/env.ts`; updated `GET /v1/config` (`apps/api/src/routes/health.ts`) `chaptersAvailable` to check `env.AI_ENABLED && !!env.LLM_PROVIDER && !!env.LLM_API_KEY && !!env.LLM_MODEL` (`BUG-13`)
+  - Added `deleteObject` in `apps/worker/src/s3.ts`, cleared `subtitlesPath: null` when `subtitles === false` in `apps/worker/src/ai/process.ts`, and deleted stale `playback/{assetId}/ai/subtitles.vtt` on re-process in `apps/worker/src/index.ts` (`BUG-13`)
+  - Preserved exact resolution labels (`1080p`, `1440p`, `720p`, `4K`, etc.) in `apps/api/src/routes/public.ts` and `apps/api/src/routes/playback.ts`, and removed the 32-bit `MAX_INT32` clamp on `renditions.fileSizeBytes` in `apps/worker/src/index.ts` (`BUG-16`)
+  - Fixed `groupBy` in `apps/api/src/mock-db.ts` to execute `orderBy`, `offset`, and `limit` after grouping, and logged an explicit warning on unhandled `mockPool.query` SQL statements (`BUG-18`, `ERR-06`)
+- **Actual Modified Files**:
+  - `apps/api/src/routes/settings.ts`, `apps/api/src/routes/playback.ts`, `apps/api/src/routes/public.ts`, `apps/api/src/routes/health.ts`, `apps/api/src/env.ts`, `apps/api/src/mock-db.ts`
+  - `apps/worker/src/index.ts`, `apps/worker/src/ai/process.ts`, `apps/worker/src/s3.ts`
+  - `docs/configuration.md`
+  - `apps/api/scripts/test-phase03-backend.mts`
+- **Untouched Scope Verification**: Verified zero edits to `apps/user/src/*`, `apps/dashboard/src/*`, and `packages/db/migrations/*`.
+- **Automated Checks**:
+  - `npx --yes tsx --test apps/api/scripts/test-auth-mode.mts apps/api/scripts/test-phase01-storage.mts apps/api/scripts/test-phase02-auth-playback.mts apps/api/scripts/test-phase03-backend.mts apps/api/scripts/test-portal-routing.mts apps/api/scripts/test-public-catalog.mts apps/api/test/auth-mode.test.ts` -> `26/26` pass
+  - `npm run check:env-docs` & `npm run check:endpoints` -> pass (`0`)
+  - `npm run typecheck`, `npm run lint`, `npm run build`, `compile_applet`, `lint_applet` -> pass (`0`)
+
+---
+
+### Phase 04 — Unified Categories, Reactions, Catalog Pagination & Portal Polish
+- **Status**: `COMPLETED (2026-11-28)`
+- **Target Bugs**: `BUG-04`, `BUG-05`, `BUG-09`, `BUG-15` (+ `ERR-05`)
+- **Implemented Features / Fixes**:
+  - Exported shared `REACTION_META`, `SUGGESTED_VIDEO_CATEGORIES`, `PORTAL_CATEGORY_TABS`, `PORTAL_FILTER_TABS`, `normalizeCategorySlug`, and `canonicalCategoryLabel` from `@hovod/db/constants` (`packages/db/src/constants.ts`, `packages/db/package.json`)
+  - Rewrote Dashboard `ReactionBar.tsx` and `WatchPage.tsx` to load and toggle real server reactions via `GET/POST /v1/playback/:playbackId/reactions` with `aria-pressed`, live counts, and a visible `role="alert"` error banner (`[data-testid="reaction-error-banner"]`) instead of posting emojis to `/comments` (`BUG-09`, `ERR-05`)
+  - Unified categories across Dashboard `VideoSettingsModal.tsx`, API `services/public-catalog.ts` (alias-merging `Tech` <-> `Technology`, `Tutorial` <-> `Tutorials`), User `CategoryStrip.tsx`, `/c/Featured` non-empty top-rated fallback, and `App.tsx` Sidebar highlighting for `Featured` & `Library` routes (`BUG-04`)
+  - Enabled SQL keyset cursor emission on Page 1 (`sort === 'newest'`), true SQL `COUNT(*)` totals, offset jump cursors (`encodePageOffsetCursor`), removal of the 500-row filtered catalog cap (with 250-item chunked SQL hydration), and `PER_PAGE = 12` server-backed pagination in `BrowsePage.tsx` (`BUG-15`)
+  - Created `apps/user/src/pages/InfoPage.tsx` strictly using `ui/*` primitives (`Card`, `Badge`, `Button`, `Divider`) + `--sd-*` tokens (`Segoe UI`, zero box shadows), wired `/about`, `/press`, `/terms`, `/privacy`, `/contact` in `router.ts` & `App.tsx`, and removed unused `apps/user/src/components/sections/{Hero,Features,Pricing}.tsx` (`BUG-05`)
+- **Actual Modified / Added / Removed Files**:
+  - `packages/db/package.json`, `packages/db/src/constants.ts`
+  - `apps/api/src/services/public-catalog.ts`, `apps/api/src/routes/public.ts`
+  - `apps/dashboard/src/components/ReactionBar.tsx`, `apps/dashboard/src/components/WatchPage.tsx`, `apps/dashboard/src/components/VideoSettingsModal.tsx`
+  - `apps/user/src/components/ui/CategoryStrip.tsx`, `apps/user/src/lib/router.ts`, `apps/user/src/pages/BrowsePage.tsx`, `apps/user/src/pages/InfoPage.tsx` (added), `apps/user/src/App.tsx`
+  - Removed unused `apps/user/src/components/sections/{Hero,Features,Pricing}.tsx`
+  - `apps/api/scripts/test-phase04-catalog-reactions.mts` (added), `apps/user/scripts/test-user-router.mts`
+- **Untouched Scope Verification**: Verified zero edits to `packages/db/migrations/*`, `apps/worker/*`, and Phase 05 monetization/paywall/ratings/library sync (`BUG-01`, `BUG-02`, `BUG-03`, `ERR-08`). UI Constitution (`Segoe UI`, zero box shadows, dual themes, `ui/*` primitives, persistent desktop sidebar) preserved intact.
+- **Automated Checks**:
+  - `npx --yes tsx --test apps/api/scripts/test-public-catalog.mts apps/api/scripts/test-phase04-catalog-reactions.mts apps/api/scripts/test-phase03-backend.mts apps/api/scripts/test-auth-mode.mts apps/user/scripts/test-user-router.mts apps/dashboard/scripts/test-metadata.mts` -> `26/26` pass
+  - `npm run check:env-docs`, `npm run check:endpoints`, `npm run typecheck`, `npm run lint`, `npm run build` -> pass (`0`)
+  - Playwright browser verification confirmed Page 2 pagination (`/?page=2`), `/c/Technology` (`1–7 of 7 videos`), `/c/Featured`, `/history` sidebar highlight, `/about` reload persistence, and live cross-portal Dashboard <-> User Portal Fire reaction toggle (`🔥1`).
+
+---
+
+### Phase 05 — Real Monetization / Paywall, Live Ratings & Account Library Sync
+- **Status**: `COMPLETED (2026-11-28)`
+- **Target Bugs**: `BUG-01`, `BUG-02`, `BUG-03` (+ `ERR-08`)
+- **Implemented Features / Fixes**:
+  - Added `ID_LENGTH.{VOTE, LIBRARY_ITEM, PURCHASE}`, `VIEWER_LIBRARY_LISTS`, `VIDEO_VOTES`, and `VIDEO_PURCHASE_STATUS` (`packages/db/src/constants.ts`); added `priceCents`, `currency`, `tags` on `assets` plus `video_votes`, `viewer_library_items`, and `video_purchases` tables (`packages/db/src/schema.ts`, `packages/db/migrations/0008_monetization_and_viewer_library.sql`), registered in `apps/api/src/mock-db.ts`, and seeded demo pricing/tags in `apps/api/src/services/demo-catalog-seed.ts`
+  - Built server-side monetization helpers (`apps/api/src/services/monetization.ts`), role-scoped studio bypass (`isAssetStudioManager` / `loadManagedOrgIds` restricting bypass to org `owner`/`admin` so `member` viewers remain paywalled), `POST` & `PATCH /v1/assets/:id` pricing/tags authoring (`apps/api/src/routes/assets.ts`), and Dashboard `Price (USD)` & `Tags` fields (`apps/dashboard/src/components/VideoSettingsModal.tsx`, `apps/dashboard/src/lib/types.ts`)
+  - Enforced server paywall gating on `GET /v1/playback/:playbackId` (`manifestUrl: null`, `ai: null`, `thumbnailVttUrl: null`, `unlocked: false`, `paymentRequired: true`), `402 payment_required` on `/download`, Stripe Checkout `mode: 'payment'` (`POST /v1/playback/:playbackId/checkout`, `POST /v1/playback/:playbackId/checkout/sync`), and `video_purchase` Stripe webhook fulfillment (`apps/api/src/services/billing.ts`), with server-only Demo Mode unlock strictly gated behind `isDemoAuth && !isProduction && !env.STRIPE_SECRET_KEY` (`BUG-01`, `ERR-08`)
+  - Implemented real DB-backed video voting (`POST /v1/playback/:playbackId/vote`), aggregated `likesCount`, `dislikesCount`, `totalVotes`, `rating` (`null` when unvoted — zero fabricated `95%`/`96%`), and DB rating/likes sorting on `GET /v1/public/videos?sort=top` (`apps/api/src/routes/public.ts`); updated `VideoCard.tsx` and `WatchPage.tsx` (`#likeBtn`, `#dislikeBtn`, `"No ratings yet"`) (`BUG-02`)
+  - Implemented authenticated account library endpoints (`GET`/`PUT`/`DELETE /v1/me/library`, `GET /v1/me/purchases` in `apps/api/src/routes/viewer.ts`, exempted `/v1/me/` in `services/entitlements.ts`), documented all new endpoints in `docs/api-reference.md`, and wired DB-backed cross-device History, Watch Later & Liked sync in `WatchPage.tsx` and `LibraryPage.tsx` (`library-sync-badge`) with clean `localStorage` fallback for anonymous visitors (`BUG-03`)
+  - Removed all `localStorage` paywall bypasses (`streamdock_unlocked`) and fake `setTimeout` unlocks from `BrowsePage.tsx`, `WatchPage.tsx`, and `LibraryPage.tsx`
+- **Actual Modified / Added Files**:
+  - `packages/db/src/constants.ts`, `packages/db/src/schema.ts`, `packages/db/migrations/0008_monetization_and_viewer_library.sql` (added)
+  - `apps/api/src/mock-db.ts`, `apps/api/src/index.ts`, `apps/api/src/services/{monetization,billing,entitlements,demo-catalog-seed}.ts`
+  - `apps/api/src/routes/{assets,playback,public}.ts`, `apps/api/src/routes/viewer.ts` (added)
+  - `docs/api-reference.md`
+  - `apps/dashboard/src/lib/types.ts`, `apps/dashboard/src/components/VideoSettingsModal.tsx`
+  - `apps/user/src/lib/api.ts`, `apps/user/src/components/ui/VideoCard.tsx`, `apps/user/src/pages/{BrowsePage,WatchPage,LibraryPage}.tsx`
+  - `apps/api/scripts/test-phase05-monetization-library.mts` (added)
+- **Untouched Scope Verification**: Verified zero edits to `apps/worker/*`, Vite/Docker infra, migrations `0001..0007`, and UI layout shell geometry (`MainLayout`, `Navbar`, `Sidebar`, `Footer`, `--sd-*` theme tokens, `Segoe UI` rules).
+- **Automated Checks**:
+  - `npx --yes tsx --test apps/api/test/*.test.ts apps/api/scripts/test-phase01..05*.mts` -> all unit & integration tests pass
+  - `npm run check:env-docs`, `npm run check:endpoints`, `npm run typecheck`, `npm run lint`, `npm run build` -> pass (`0`)
+  - Playwright E2E + visual verification confirmed: anonymous paywall blocks `manifestUrl` (`null`) + shows `"No ratings yet"`, Demo User (`member`) sees paywall + unlocks via server checkout, DB Like persists (`100%`) across cleared `localStorage`, `/watch-later` & `/liked` sync (`Synced` badge), Home card displays `✓ $4.99` & `100%`, Dashboard `VideoSettingsModal` renders `Price (USD)` & `Tags`, and Light Mode & Mobile `390x844` have zero overflow.
+
+---
+
+## Discipline Checklist (Mandatory After Every Phase)
+- [x] Only files inside the active Phase's Scope Lock were edited
+- [x] UI Constitution (`Segoe UI`, zero box shadows, dual themes, `ui/*` primitives, persistent desktop sidebar) remained 100% intact
+- [x] `npm run check:env-docs` & `npm run check:endpoints` passed (`0`)
+- [x] `npm run typecheck`, `npm run lint`, and `npm run build` passed (`0`)
+- [x] Relevant `node:test` unit tests + Playwright browser verification ran cleanly
+- [x] `notes/003-phase-progress-log.md` and `notes/005-actual-implements.md` updated

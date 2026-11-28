@@ -22,6 +22,12 @@ import { env, hasExternalS3, isProduction } from './env.js';
 export const LOCAL_STORAGE_DIR = '/tmp/hovod/storage';
 const LOCAL_MULTIPART_DIR = '/tmp/hovod/multipart';
 
+export function resolvePublicAcl(enabled: boolean): 'public-read' | undefined {
+  return enabled ? 'public-read' : undefined;
+}
+
+export const publicAcl: 'public-read' | undefined = resolvePublicAcl(env.S3_PUBLIC_ACL);
+
 const s3Config = {
   region: env.S3_REGION,
   forcePathStyle: env.S3_FORCE_PATH_STYLE,
@@ -109,7 +115,20 @@ function createMockS3Client(): S3Client {
       }
       if (command instanceof PutObjectCommand) {
         const { Key, Body, ContentType } = command.input;
-        const buf = Buffer.isBuffer(Body) ? Body : typeof Body === 'string' ? Buffer.from(Body) : Buffer.from(Body as Uint8Array);
+        let buf: Buffer;
+        if (Buffer.isBuffer(Body)) {
+          buf = Body;
+        } else if (typeof Body === 'string') {
+          buf = Buffer.from(Body);
+        } else if (Body && typeof (Body as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === 'function') {
+          const parts: Buffer[] = [];
+          for await (const chunk of Body as AsyncIterable<Uint8Array>) {
+            parts.push(Buffer.from(chunk));
+          }
+          buf = Buffer.concat(parts);
+        } else {
+          buf = Buffer.from(Body as Uint8Array);
+        }
         await writeLocalObject(Key!, buf, ContentType);
         return {};
       }
@@ -189,7 +208,9 @@ export function isMockS3(): boolean {
   return usingMockS3;
 }
 
-export async function initS3(logger: { warn: (msg: string) => void } = console): Promise<void> {
+export async function initS3(
+  logger: { info?: (msg: string) => void; warn: (msg: string) => void } = console,
+): Promise<void> {
   if (!hasExternalS3) {
     if (isProduction) {
       throw new Error('Production mode requires S3_ENDPOINT and real object storage');
@@ -209,7 +230,8 @@ export async function initS3(logger: { warn: (msg: string) => void } = console):
     }
     usingMockS3 = true;
     env.S3_PUBLIC_BASE_URL = '/local-storage';
-    logger.warn(`[Dev/Demo] S3 endpoint unreachable (${(err as Error).message}) — falling back to local storage (/tmp/hovod/storage)`);
+    const logInfo = logger.info ? logger.info.bind(logger) : logger.warn.bind(logger);
+    logInfo(`[Dev/Demo] S3 endpoint unreachable (${(err as Error).message}) — falling back to local storage (/tmp/hovod/storage)`);
   }
 }
 
@@ -253,7 +275,7 @@ export async function getPresignedUrl(
 /**
  * Auto-configure S3 bucket CORS on startup.
  * Idempotent — safe to call on every boot.
- * Public read is handled per-object via ACL: 'public-read' in the worker.
+ * Public read is handled via ACL when `S3_PUBLIC_ACL=true`, or bucket policy when `false`.
  */
 export async function configureBucket(): Promise<void> {
   if (usingMockS3) return;

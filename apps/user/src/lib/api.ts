@@ -1,4 +1,5 @@
 import type { DurationFilter, QualityFilter, SortMode } from './router.js';
+import { getPortalMemoryToken, resolveApiBase } from './auth.js';
 
 export const REACTION_LIST = [
   { key: 'fire', symbol: '🔥', label: 'Fire' },
@@ -25,12 +26,44 @@ export interface PublicVideoItem {
   maxQuality: string | null;
   qualities: string[];
   views: number;
-  rating?: number;
+  rating: number | null;
+  likesCount?: number;
+  dislikesCount?: number;
+  totalVotes?: number;
+  priceCents?: number;
   price?: number;
+  currency?: string;
   paid?: boolean;
+  unlocked?: boolean;
   tags?: string[];
   reactionsCount: number;
   channelName: string | null;
+}
+
+export type ViewerLibraryList = 'history' | 'watch-later' | 'liked';
+
+export interface ViewerLibraryVideoItem extends PublicVideoItem {
+  savedAt: string;
+  positionSec: number;
+}
+
+export interface VideoVoteResult {
+  likesCount: number;
+  dislikesCount: number;
+  totalVotes: number;
+  rating: number | null;
+  viewerVote: 'like' | 'dislike' | null;
+}
+
+export interface VideoCheckoutResult {
+  checkoutUrl: string | null;
+  unlocked: boolean;
+  purchaseId?: string;
+}
+
+export interface VideoCheckoutSyncResult {
+  unlocked: boolean;
+  status: string;
 }
 
 export interface PublicCategoryItem {
@@ -52,9 +85,9 @@ export interface PublicVideosResponse {
 export interface PlaybackDetail {
   assetId: string;
   playbackId: string;
-  manifestUrl: string;
+  manifestUrl: string | null;
   thumbnailUrl: string | null;
-  thumbnailVttUrl?: string;
+  thumbnailVttUrl?: string | null;
   title: string;
   description: string | null;
   visibility?: string;
@@ -65,9 +98,17 @@ export interface PlaybackDetail {
   channelName?: string | null;
   qualityLabel?: string | null;
   views?: number;
-  rating?: number;
+  rating: number | null;
+  likesCount?: number;
+  dislikesCount?: number;
+  totalVotes?: number;
+  viewerVote?: 'like' | 'dislike' | null;
+  priceCents?: number;
   price?: number;
+  currency?: string;
   paid?: boolean;
+  unlocked?: boolean;
+  paymentRequired?: boolean;
   tags?: string[];
   createdAt?: string;
   canEdit?: boolean;
@@ -141,19 +182,48 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE = ((import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
+const API_BASE = resolveApiBase();
+
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit = {},
+  retries = 3,
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      const res = await fetch(url, options);
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastErr;
+}
 
 async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  const token = getPortalMemoryToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetchWithRetry(`${API_BASE}${path}`, {
       credentials: 'include',
       ...options,
       headers,
@@ -213,10 +283,15 @@ export async function fetchPublicVideos(
 
   const qs = search.toString();
   const path = qs ? `/v1/public/videos?${qs}` : '/v1/public/videos';
+  const headers = new Headers();
+  const token = getPortalMemoryToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { credentials: 'include', signal });
+    res = await fetchWithRetry(`${API_BASE}${path}`, { credentials: 'include', signal, headers });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -261,8 +336,73 @@ export async function fetchRelatedVideos(
 export async function fetchPlaybackDetail(
   playbackId: string,
   signal?: AbortSignal,
+  sessionId?: string,
 ): Promise<PlaybackDetail> {
-  return requestJson<PlaybackDetail>(`/v1/playback/${encodeURIComponent(playbackId)}`, { signal });
+  const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+  return requestJson<PlaybackDetail>(`/v1/playback/${encodeURIComponent(playbackId)}${qs}`, { signal });
+}
+
+export async function votePlaybackVideo(
+  playbackId: string,
+  vote: 'like' | 'dislike' | null,
+  sessionId?: string,
+): Promise<VideoVoteResult> {
+  return requestJson<VideoVoteResult>(`/v1/playback/${encodeURIComponent(playbackId)}/vote`, {
+    method: 'POST',
+    body: JSON.stringify({ vote, sessionId }),
+  });
+}
+
+export async function checkoutPlaybackVideo(playbackId: string): Promise<VideoCheckoutResult> {
+  return requestJson<VideoCheckoutResult>(`/v1/playback/${encodeURIComponent(playbackId)}/checkout`, {
+    method: 'POST',
+  });
+}
+
+export async function syncVideoCheckout(
+  playbackId: string,
+  sessionId: string,
+): Promise<VideoCheckoutSyncResult> {
+  return requestJson<VideoCheckoutSyncResult>(
+    `/v1/playback/${encodeURIComponent(playbackId)}/checkout/sync`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ sessionId }),
+    },
+  );
+}
+
+export async function fetchViewerLibrary(
+  list: ViewerLibraryList,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<ViewerLibraryVideoItem[]> {
+  return requestJson<ViewerLibraryVideoItem[]>(
+    `/v1/me/library?list=${encodeURIComponent(list)}&limit=${limit}`,
+    { signal },
+  );
+}
+
+export async function upsertViewerLibraryItem(payload: {
+  playbackId: string;
+  listType: ViewerLibraryList;
+  positionSec?: number;
+}): Promise<{ saved: boolean; listType: ViewerLibraryList; playbackId: string }> {
+  return requestJson('/v1/me/library', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteViewerLibraryItem(
+  list: ViewerLibraryList,
+  playbackId?: string,
+): Promise<{ cleared: boolean }> {
+  const qs = new URLSearchParams({ list });
+  if (playbackId) qs.set('playbackId', playbackId);
+  return requestJson(`/v1/me/library?${qs.toString()}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function fetchDownloadUrl(playbackId: string): Promise<string> {

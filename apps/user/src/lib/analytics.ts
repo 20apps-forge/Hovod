@@ -1,6 +1,6 @@
-const API_BASE = ((import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
+import { resolveApiBase } from './auth.js';
+
+const API_BASE = resolveApiBase();
 const HEARTBEAT_INTERVAL = 10_000;
 const BATCH_FLUSH_INTERVAL = 15_000;
 const BATCH_MAX_SIZE = 20;

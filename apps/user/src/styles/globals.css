@@ -56,8 +56,17 @@
   --sd-radius-sm: 4px;
   --sd-radius-md: 6px;
   --sd-radius-lg: 8px;
-  --sd-header-h: 56px;
+  --sd-header-h: 52px;
+  --sd-mobile-nav-h: 52px;
   --sd-sidebar-w: 256px;
+}
+
+@media (min-width: 640px) {
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    --sd-header-h: 56px;
+  }
 }
 
 [data-theme="light"] {
@@ -105,6 +114,7 @@
 
 html {
   scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -114,10 +124,27 @@ body {
   color: var(--sd-text);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  overflow-x: hidden;
 }
 
 * {
   font-family: var(--sd-font-sans);
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 ::-webkit-scrollbar {

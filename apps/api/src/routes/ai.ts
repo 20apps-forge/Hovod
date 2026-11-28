@@ -18,7 +18,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .limit(1);
 
     if (!asset) throw new NotFoundError('Playback not found');
-    if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+    if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !(await resolveViewerCanEditAsset(request, asset.orgId))) {
       throw new NotFoundError('Playback not found');
     }
 

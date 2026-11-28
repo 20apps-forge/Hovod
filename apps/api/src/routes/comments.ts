@@ -49,7 +49,7 @@ export async function commentRoutes(app: FastifyInstance) {
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
-      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !(await resolveViewerCanEditAsset(request, asset.orgId))) {
         throw new NotFoundError('Playback not found');
       }
       const ps = asset.publicSettings as Record<string, unknown> | null;
@@ -103,7 +103,7 @@ export async function commentRoutes(app: FastifyInstance) {
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
-      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !(await resolveViewerCanEditAsset(request, asset.orgId))) {
         throw new NotFoundError('Playback not found');
       }
 
@@ -157,7 +157,7 @@ export async function commentRoutes(app: FastifyInstance) {
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
-      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !(await resolveViewerCanEditAsset(request, asset.orgId))) {
         throw new NotFoundError('Playback not found');
       }
 
@@ -229,7 +229,7 @@ export async function commentRoutes(app: FastifyInstance) {
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
-      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !(await resolveViewerCanEditAsset(request, asset.orgId))) {
         throw new NotFoundError('Playback not found');
       }
 

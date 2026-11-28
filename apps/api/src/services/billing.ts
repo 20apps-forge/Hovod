@@ -14,6 +14,7 @@ import { env, adminUrl } from '../env.js';
 import { AppError } from '../middleware/error-handler.js';
 import { invalidateEntitlement } from './entitlements.js';
 import { sendEmail, welcomeTemplate, paymentFailedTemplate, subscriptionCanceledTemplate } from './email.js';
+import { fulfillVideoPurchaseFromStripeSession } from './monetization.js';
 
 /**
  * Stripe is the source of truth for the subscription of an organization.
@@ -439,6 +440,13 @@ export function subscriptionIdOfEvent(event: Stripe.Event): string | null {
 
 /** Route a verified webhook event. Returns what was done (for the response / logs). */
 export async function handleStripeEvent(event: Stripe.Event): Promise<{ handled: boolean; subscriptionId: string | null }> {
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data.object as Stripe.Checkout.Session;
+    if (session.mode === 'payment' && session.metadata?.purchaseType === 'video_purchase') {
+      const handled = await fulfillVideoPurchaseFromStripeSession(session);
+      return { handled, subscriptionId: null };
+    }
+  }
   const subscriptionId = subscriptionIdOfEvent(event);
   if (!subscriptionId) return { handled: false, subscriptionId: null };
   await syncSubscription(subscriptionId);

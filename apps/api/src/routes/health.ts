@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { PLAN, PLAN_LIMITS } from '@hovod/db';
 import { pool } from '../db.js';
-import { env, isCloud, emailEnabled, authMode, isDemoAuth } from '../env.js';
+import { env, isCloud, emailEnabled, authMode, isDemoAuth, adminUrl, isDedicatedAdminDomain } from '../env.js';
 import { DEMO_ACCOUNTS, getDemoAccountPassword } from '../services/auth-session.js';
 import { planPricing } from '../services/billing.js';
 
@@ -36,7 +36,7 @@ export async function healthRoutes(app: FastifyInstance) {
   app.get('/v1/config', async () => ({
     data: {
       aiAvailable: env.AI_ENABLED && !!env.WHISPER_API_URL && !!env.WHISPER_API_KEY,
-      chaptersAvailable: !!env.LLM_PROVIDER && !!env.LLM_API_KEY,
+      chaptersAvailable: env.AI_ENABLED && !!env.LLM_PROVIDER && !!env.LLM_API_KEY && !!env.LLM_MODEL,
       cloud: isCloud,
       authMode,
       ...(isDemoAuth
@@ -53,6 +53,8 @@ export async function healthRoutes(app: FastifyInstance) {
       plans: await advertisedPlans(),
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,
+      adminUrl: isDedicatedAdminDomain ? adminUrl : '/admin',
+      isDedicatedAdminDomain,
     },
   }));
 }

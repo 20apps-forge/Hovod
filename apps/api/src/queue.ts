@@ -225,7 +225,9 @@ function canConnectTcp(urlStr: string, timeoutMs = 1200): Promise<boolean> {
   });
 }
 
-export async function initQueues(logger: { warn: (msg: string) => void } = console): Promise<void> {
+export async function initQueues(
+  logger: { info?: (msg: string) => void; warn: (msg: string) => void } = console,
+): Promise<void> {
   if (!hasExternalRedis) {
     if (isProduction) {
       throw new Error('Production mode requires REDIS_URL for real background queues');
@@ -239,7 +241,8 @@ export async function initQueues(logger: { warn: (msg: string) => void } = conso
       throw new Error(`Production Redis unreachable (${env.REDIS_URL})`);
     }
     usingMockRedis = true;
-    logger.warn(`[Dev/Demo] Redis unreachable (${env.REDIS_URL}) — falling back to in-memory queue`);
+    const logInfo = logger.info ? logger.info.bind(logger) : logger.warn.bind(logger);
+    logInfo(`[Dev/Demo] Redis unreachable (${env.REDIS_URL}) — falling back to in-memory queue`);
     return;
   }
   usingMockRedis = false;

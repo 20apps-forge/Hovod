@@ -85,18 +85,23 @@ export default defineConfig({
         ],
       },
       devOptions: {
-        enabled: true,
-        type: 'module',
+        enabled: false,
       },
     }),
   ],
   envDir: '../../',
   server: {
     host: '0.0.0.0',
-    port: 3002,
+    port: 5173,
     proxy: {
       '/v1': 'http://localhost:3000',
       '/local-storage': 'http://localhost:3000',
+      '/local-storage-upload': 'http://localhost:3000',
+      '/demo-stream.webm': 'http://localhost:3000',
+      '/admin': 'http://localhost:3000',
+      '/_admin': 'http://localhost:3000',
+      '/embed': 'http://localhost:3000',
+      '/_embed': 'http://localhost:3000',
     },
   },
   build: {

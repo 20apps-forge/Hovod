@@ -24,7 +24,7 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
 
   return (
     <div
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-1.5 pointer-events-none px-3 w-full max-w-md"
+      className="fixed bottom-16 md:bottom-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col items-center gap-1.5 pointer-events-none px-3 w-full max-w-md"
       aria-live="polite"
       aria-atomic="true"
     >

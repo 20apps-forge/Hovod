@@ -1,23 +1,7 @@
+import { PORTAL_CATEGORY_TABS, normalizeCategorySlug } from '@hovod/db/constants';
 import { cn } from '../../lib/cn.js';
 
-export const STREAM_DOCK_CATEGORIES = [
-  'All',
-  'Newest',
-  'Popular',
-  '4K',
-  'Short',
-  'Free',
-  'Paid',
-  'Featured',
-  'Music',
-  'Gaming',
-  'Tech',
-  'Sports',
-  'Travel',
-  'Food',
-  'Science',
-  'Education',
-] as const;
+export const STREAM_DOCK_CATEGORIES = PORTAL_CATEGORY_TABS;
 
 export interface CategoryTab {
   slug: string;
@@ -33,21 +17,24 @@ export interface CategoryStripProps {
 }
 
 export function CategoryStrip({ categories, activeSlug, onSelect, className }: CategoryStripProps) {
+  const normalizedActive = normalizeCategorySlug(activeSlug || 'all');
+
   return (
     <div
       className={cn(
-        'sticky top-14 z-30 bg-[var(--sd-bg)]/95 backdrop-blur-md border-b border-[var(--sd-border)]',
+        'sticky top-[var(--sd-header-h)] z-30 bg-[var(--sd-bg)]/95 backdrop-blur-md border-b border-[var(--sd-border)]',
         className,
       )}
     >
       <div
         id="pills"
-        className="mx-auto max-w-[1800px] flex items-center gap-1.5 px-3 sm:px-4 py-2 overflow-x-auto no-scrollbar"
+        className="mx-auto max-w-[1800px] flex items-center gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 overflow-x-auto no-scrollbar"
       >
         {categories.map((cat) => {
-          const isActive = cat.slug.toLowerCase() === activeSlug.toLowerCase();
-          const isPaid = cat.slug.toLowerCase() === 'paid';
-          const isFree = cat.slug.toLowerCase() === 'free';
+          const normalizedCat = normalizeCategorySlug(cat.slug);
+          const isActive = normalizedCat === normalizedActive;
+          const isPaid = normalizedCat === 'paid';
+          const isFree = normalizedCat === 'free';
 
           return (
             <button

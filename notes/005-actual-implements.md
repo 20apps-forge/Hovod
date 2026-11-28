@@ -1,88 +1,70 @@
-# 005 — Actual Implements Tracker (Working vs Pending)
+# 005 — Actual Implements Status Ledger (Production vs. Demo Mode)
 
-Tracks what is **genuinely working right now** in StreamDock versus what is **scheduled across Phases 01–05**.
-
----
-
-## 1. Currently Working Features (Baseline — Verified)
-
-### Admin Dashboard (`apps/dashboard`) & Core Backend (`apps/api`, `apps/worker`, `packages/db`)
-- **Dual Auth Mode (`demo` vs `production`)**:
-  - Dev/Local Demo mode (`authMode === 'demo'`) with `Quick Admin Login` (`admin@demo.streamdock.local`) and `Demo User` (`member@demo.streamdock.local`), `HttpOnly` cookie (`streamdock_session`) + in-memory JWT + CSRF header (`streamdock-dashboard`).
-  - Strict Production mode (`NODE_ENV=production`) requiring 32+ char `JWT_SECRET` and real MySQL/MariaDB + Redis + S3, with demo routes completely disabled.
-- **Video Ingestion & Transcoding**:
-  - Drag-and-drop / file picker multipart S3 upload (`16 MB` chunks, retry/resume) and SSRF-guarded URL import.
-  - FFmpeg multi-rung HLS transcoding ladder (`360p` to `4320p`), poster thumbnail, sprite sheet + `thumbnails.vtt`, MP4 remux download.
-- **Optional AI Pipeline**:
-  - Whisper transcription, VTT subtitle generation/editing, LLM chapter generation/editing.
-- **Playback, Comments & Reactions**:
-  - Custom HLS player (`Player.tsx`) with quality selector, speed, captions, thumbnails preview, keyboard shortcuts.
-  - Embeddable player (`/embed/:playbackId`) & public Watch page (`/watch/:playbackId`) with timestamped comments and emoji reactions.
-- **Analytics**:
-  - Public session-batched ingestion (`POST /v1/analytics/events`), overview + per-video charts (views, unique viewers, watch time, retention, peak hours, devices, quality distribution).
-- **Multi-Tenant & Cloud Billing**:
-  - Organizations, org switcher, member roles, invitations, scoped API keys, brand settings (color, theme, logo), optional Stripe subscriptions & quota enforcement (`HOVOD_CLOUD=true`).
-- **Public Catalog & Visibility Controls (Phase 01 — Verified)**:
-  - `assets.visibility` (`public`, `unlisted`, `private`) and `assets.category` (`0007_public_catalog.sql`).
-  - Public catalog endpoints (`GET /v1/public/videos` with `q`, `category`, `quality`, `duration`, `sort`, cursor pagination; `GET /v1/public/videos/:playbackId/related`; `GET /v1/public/categories`).
-  - Private asset `404` isolation across playback, download, AI, comments, reactions, and related endpoints (owning org JWT/cookie bypasses) + server-side `403` when `showComments === false`.
-  - Admin `VideoSettingsModal` controls for `visibility` and `category` across EN/FR/DE/ES.
-- **Dual-Portal Routing & Coolify Separate-Domain Isolation (Phase 02 — Verified)**:
-  - Optional `ADMIN_URL` env config + host-aware dispatcher (`services/portal-routing.ts`) supporting single-domain (`/admin/*` Admin, `/` Users, `/embed/*` Player) and dedicated `ADMIN_URL` domain mode (`MainURL/admin*` & `/_admin*` return strict `404`).
-  - Admin SPA built under `/_admin/` with runtime-injected `<meta name="streamdock-admin-base">`, `<BrowserRouter basename>`, safe redirect stripping (`stripAdminBase`), and `TRUSTED_COOKIE_HOSTS` + email/billing URL separation.
-- **Public Users Streaming Portal Shell (`apps/user`, Phase 03 — Verified)**:
-  - Standalone `@hovod/user` workspace built under `/` using strictly `"Segoe UI"`, zero shadows, compact radii, and Dark/Light token theming (`ThemeProvider` + `localStorage` persistence).
-  - Shared `components/ui/*` catalog (`Button`, `Input`, `Select`, `Card`, `Modal`, `Badge`, `Alert`, `Divider`, `Skeleton`, `EmptyState`, `ToastStack`, `CategoryStrip`, `VideoCard`, `Icon`) and responsive `MainLayout` (`Navbar`, collapsible desktop `Sidebar` + mobile slide-out drawer, `Footer`).
-  - Reload-persistent URL routes (`/`, `/trending`, `/top-rated`, `/c/:category`, `/search`, `/watch/:playbackId`, `/history`, `/watch-later`, `/liked`, `/settings`, 404) + global `ToastProvider` + local Watch Later / Liked / History storage actions.
-- **Public Streaming & Watch Interactions (`apps/user`, Phase 04 — Verified)**:
-  - Live `BrowsePage` catalog connected to `GET /v1/public/videos` & `GET /v1/public/categories` with cursor pagination, skeleton loaders, error retry banner, and URL query sync.
-  - Adaptive `hls.js` `VideoPlayer` (lazy chunk, automatic network/media recovery, quality selector, VTT subtitle toggle, real `WatchAnalytics` heartbeat/event batching to `POST /v1/analytics/events`).
-  - Full `WatchPage` (`/watch/:playbackId`): related videos queue, AI chapters & searchable transcript, download action (`allowDownload`), live emoji reactions (`POST /v1/playback/:playbackId/reactions`), timestamped comments (`POST /v1/playback/:playbackId/comments`), and Watch History auto-recording.
-- **PWA, Multi-App Build & Production Packaging (`apps/user` + Root/Docker, Phase 05 — Verified)**:
-  - Installable PWA (`manifest.webmanifest`, `icon.svg`, `192x192`, `512x512`, `512x512` maskable, `180x180` Apple touch PNG, `offline.html`, Workbox `sw.js` with strict `/admin` & `/v1` denylist, `PWAInstallButton`, and `OfflineIndicator`).
-  - Root `package.json` (`build`, `dev`, `lint`) and `Dockerfile` build & bundle both `@hovod/user` and `@hovod/dashboard`, documented for Coolify single & split (`ADMIN_URL`) modes in `DOCKER.md` & `README.md`.
+> **Purpose**: Tracks **exact verified truth** of which features work end-to-end in **real Production**, which work **only in Demo Mode / local browser storage**, and which are **broken or mismatched**, updated strictly after every completed Phase.
 
 ---
 
-## 2. Pending Implementation Roadmap (To Be Built Step-by-Step)
+## 1. Baseline Status Snapshot (At Freeze — Prior to Phase 01)
 
-### Phase 01 — Public Catalog & Visibility Controls (Completed & Verified)
-- [x] DB migration `0007_public_catalog.sql` (`visibility` + `category` on `assets`)
-- [x] `GET /v1/public/videos`, `GET /v1/public/videos/:playbackId/related`, `GET /v1/public/categories`
-- [x] Private video block on public `/v1/playback/:playbackId` & `/download` (plus `/ai`, `/comments`, `/reactions`, `/related`)
-- [x] Server-side `showComments` enforcement on comment creation
-- [x] Admin `VideoSettingsModal` toggle for `visibility` (`public`/`unlisted`/`private`) & `category`
+### A. Verified Working End-to-End (Dev/Demo + Real Production)
 
-### Phase 02 — Dual-Portal Routing & Coolify Domain Split (Completed & Verified)
-- [x] `ADMIN_URL` env config + host detection in `apps/api/src/index.ts` & `services/portal-routing.ts`
-- [x] Strict `404` block on `{MainURL}/admin/*` & `{MainURL}/_admin/*` when `ADMIN_URL` is configured
-- [x] Admin build with `base: '/_admin/'` + dynamic `<BrowserRouter basename>` (`/admin` vs `/`)
-- [x] Updated `TRUSTED_COOKIE_HOSTS` & email/billing/embed/watch URL separation
+| Feature / Subsystem | Verified Implementation | Scope / Notes |
+|---|---|---|
+| Real Auth (`signup`, `login`, `logout`, `logout-all`, `change-password`, `reset-password`) | `apps/api/src/routes/auth.ts`, `apps/api/src/middleware/auth.ts` | Uses real `scrypt` password hashes, HMAC JWT, `tokenVersion` revocation, CSRF validation |
+| Demo vs. Production Mode Isolation | `apps/api/src/env.ts`, `demo-catalog-seed.ts`, `index.ts:201` | `NODE_ENV=production` refuses boot without real DB/Redis/S3/`JWT_SECRET`; demo seeding & `/local-storage*` disabled |
+| FFmpeg Multi-Rendition HLS & Thumbnails | `apps/worker/src/index.ts` | Real FFprobe, adaptive HLS ladder, VTT sprites, poster extraction, `download.mp4` remux |
+| SSRF-Guarded Remote URL Video Import | `apps/api/src/routes/assets.ts:387-408` | Public IP/DNS validation before enqueueing remote download |
+| AI Whisper Transcription & LLM Chapters | `apps/worker/src/ai/{process,provider-factory}.ts` | Works when worker has Whisper/LLM keys *(config parity bug tracked in `BUG-13`)* |
+| Playback Session Heartbeat Analytics | `apps/api/src/routes/analytics.ts`, `apps/user/src/lib/analytics.ts` | Real SQL `playback_sessions` tracking & dashboard analytics |
+| Public Video Comments (`GET`/`POST`) | `apps/api/src/routes/comments.ts:34-138` | Real MariaDB/MySQL persistence with pagination & Gravatar hashes |
+| Org Workspaces, Invitations, Members & API Keys | `apps/api/src/routes/{orgs,invitations}.ts` | Full multi-tenant RBAC, hashed API keys (`API_KEY_SECRET`), scopes |
+| Cloud Plans & Stripe Billing Webhooks | `apps/api/src/routes/billing.ts` | Active when `HOVOD_CLOUD=true` |
+| Public Portal Shell, Dark/Light Theme & URL Router | `apps/user/src/{App,components/layout/*,styles/globals.css}` | Persistent desktop sidebar, mobile drawer, clean `Segoe UI` tokens, PWA manifest/SW build |
+| R2 / ACL-Disabled Bucket Compatibility & Manual AI Sync | `apps/api/src/{env,s3}.ts`, `apps/api/src/routes/{assets,settings}.ts` | `S3_PUBLIC_ACL` respected on all API & worker S3 uploads; manual transcript/chapters sync `ai_jobs`; safe logo delete (`BUG-11`, Phase 01) |
+| Production `S3_PUBLIC_BASE_URL` Fail-Fast Validation | `apps/api/src/env.ts` | Rejects boot in `NODE_ENV=production` when `S3_PUBLIC_BASE_URL` is missing or `/local-storage` (`BUG-12`, Phase 01) |
+| Split & Single-Host Direct Upload Staging | `apps/api/src/routes/assets.ts`, `apps/worker/src/index.ts` | Unified `UPLOAD_DIR` (`/data/uploads`) + automatic S3 source staging on direct upload (`BUG-17`, Phase 01) |
+| Conflict-Free Dev Ports, Proxies & Clean Prod Bundle | `apps/{user,dashboard}/vite.config.ts`, `apps/api/dev-assets/demo-stream.webm` | Vite ports `5173`/`5174`, dev SW disabled, full proxy paths, zero demo video in prod `dist` (`BUG-19`, Phase 01) |
+| Authenticated Private Playback & `tokenVersion` Check | `apps/api/src/{services/auth-session,routes/playback}.ts`, `apps/user/src/lib/api.ts` | `Path=/v1` HttpOnly cookie, Bearer header on `requestJson`, live `users.tokenVersion` check (`BUG-07`, Phase 02) |
+| Role-Gated & `ADMIN_URL`-Aware Studio Links + ErrorBoundary | `apps/api/src/routes/health.ts`, `apps/user/src/{main,App,lib/auth,components/AuthModal,pages/WatchPage}` | `/v1/config` exposes `adminUrl` & `isDedicatedAdminDomain`; member role hides studio links; `WatchPage` comment form syncs on sign-in; `RootErrorBoundary` (`BUG-06`, `BUG-08`, `ERR-01`, Phase 02) |
+| Org Public Branding, URL-Import Downloads & Quality Labels | `apps/api/src/routes/{settings,playback,public}.ts` | `/v1/settings/public` resolves org branding; public `/download` serves `download.mp4` then `sourceKey`; exact `1080p`/`1440p`/`720p` quality badges & 64-bit rendition sizes (`BUG-10`, `BUG-14`, `BUG-16`, Phase 03) |
+| Synced AI Config, Subtitle Cleanup & Mock-DB Parity | `apps/api/src/{env,mock-db,routes/health}.ts`, `apps/worker/src/{index,s3,ai/process}.ts` | `AI_ENABLED` aligned; `/v1/config` checks `LLM_MODEL` & `AI_ENABLED`; stale `subtitles.vtt` deleted on disable; `mock-db` `groupBy` sorts/paginates & warns on unknown SQL (`BUG-13`, `BUG-18`, Phase 03) |
+| Cross-Portal Reactions, Unified Categories & Server Catalog Pagination | `packages/db/src/constants.ts`, `apps/api/src/{routes/public,services/public-catalog}.ts`, `apps/dashboard/src/components/{ReactionBar,WatchPage,VideoSettingsModal}.tsx`, `apps/user/src/{App,lib/router,components/ui/CategoryStrip,pages/{BrowsePage,InfoPage}}.tsx` | Dashboard & User Portals share `/v1/playback/:playbackId/reactions` with `role="alert"` error banners; unified categories & aliases across Dashboard/API/User; Page-1 SQL keyset cursor + true `COUNT(*)` + unbounded filtered catalog (`PER_PAGE = 12`); real `/about`, `/press`, `/terms`, `/privacy`, `/contact` `InfoPage` routes (`BUG-04`, `BUG-05`, `BUG-09`, `BUG-15`, `ERR-05`, Phase 04) |
+| Paid Video Authoring, Paywall Gating & Stripe Checkout | `packages/db/{src/schema,migrations/0008*}.ts`, `apps/api/src/{services/{monetization,billing},routes/{assets,playback,public}}.ts`, `apps/dashboard/src/components/VideoSettingsModal.tsx`, `apps/user/src/pages/{BrowsePage,WatchPage}.tsx` | Dashboard authors `priceCents`/`currency`/`tags`; `GET /v1/playback/:id` redacts `manifestUrl`/`ai`/`thumbnailVttUrl` when unpaid & `/download` returns `402`; Stripe Checkout (`mode: 'payment'`) + webhook/sync records `video_purchases` (`owner`/`admin` studio bypass only; zero client `localStorage` bypass) (`BUG-01`, `ERR-08`, Phase 05) |
+| Live DB Ratings (`video_votes`) & `Top Rated` Sorting | `packages/db/src/schema.ts`, `apps/api/src/routes/{playback,public}.ts`, `apps/user/src/{components/ui/VideoCard,pages/WatchPage}.tsx` | Real `like`/`dislike` votes via `POST /v1/playback/:id/vote` compute `rating`, `likesCount`, `dislikesCount`; unvoted videos show `rating: null` / `"No ratings yet"`; powers `sort=top` ordering (`BUG-02`, Phase 05) |
+| Account-Synced History, Watch Later & Liked Library | `packages/db/src/schema.ts`, `apps/api/src/routes/viewer.ts`, `apps/user/src/pages/{WatchPage,LibraryPage}.tsx` | `/v1/me/library` & `/v1/me/purchases` persist signed-in user lists across devices & sessions, with anonymous `localStorage` fallback (`BUG-03`, Phase 05) |
 
-### Phase 03 — `apps/user` UI System, Dark/Light Themes & URL Router (Completed & Verified)
-- [x] `@hovod/user` Vite + React + TypeScript + Tailwind v4 package setup
-- [x] Complete frozen UI components (`Segoe UI`, zero shadows, dark+light tokens, `ui/*`, `layout/*`)
-- [x] Global `ThemeProvider` & `ToastProvider`
-- [x] Unique URL routing for all main & inner views with refresh persistence
+---
 
-### Phase 04 — `apps/user` Real Streaming Portal & Interactions (Completed & Verified)
-- [x] Live video grid connected to `/v1/public/videos` with search, category strip, quality/duration/sort filters & pagination
-- [x] Full Watch Page (`/watch/:playbackId`) with adaptive HLS playback, analytics events, chapters, transcript/captions, comments, reactions, related videos, and optional premium/access gate UI
-- [x] Persistent History, Watch Later, Liked views & user Toast notifications
+### B. Demo-Only, Fake / Local-Only, or Broken in Production (19 Tracked Defects)
 
-### Phase 05 — PWA, Docker Multi-App Build & Final E2E Verification (Completed & Verified)
-- [x] PWA `manifest.webmanifest`, icons & service worker offline shell
-- [x] `Dockerfile` & root `package.json` updated to build/serve both `@hovod/user` and `@hovod/dashboard`
-- [x] Coolify single-domain & dual-domain documentation + full verification suite
+| Feature | Current Reality | Blocking Bug ID | Target Fix Phase |
+|---|---|---|---|
+| **Premium / Paid Video Paywall & Purchase** | **FIXED (Phase 05)** — Dashboard `priceCents`/`tags` authoring, server `manifestUrl` redaction & `402` download block, Stripe Checkout (`video_purchases`), and zero client unlock bypass | `BUG-01` | Phase 05 |
+| **Video Like Counter & Rating Bar (`%`)** | **FIXED (Phase 05)** — Real `video_votes` DB persistence via `/v1/playback/:id/vote`, honest `null` / `"No ratings yet"` default, and DB-sorted `Top Rated` | `BUG-02` | Phase 05 |
+| **History, Watch Later & Liked Library** | **FIXED (Phase 05)** — Account-synced `/v1/me/library` DB persistence for signed-in viewers with anonymous `localStorage` fallback | `BUG-03` | Phase 05 |
+| **Private Video Playback in `apps/user`** | **FIXED (Phase 02)** — Cookie `Path=/v1`, `Authorization: Bearer` attached, and `tokenVersion` validated on playback | `BUG-07` | Phase 02 |
+| **Admin Portal Links (`ADMIN_URL` mode)** | **FIXED (Phase 02)** — `/v1/config` exposes `adminUrl`; studio links hidden for `member` and use configured admin URL | `BUG-06` | Phase 02 |
+| **Comment Form Sync on Sign-In** | **FIXED (Phase 02)** — `WatchPage` comment name/email syncs reactively via `usePortalAuth()` | `BUG-08` | Phase 02 |
+| **Public Org Branding (`GET /v1/settings/public`)** | **FIXED (Phase 03)** — Resolves `playbackId`, `orgId`, or primary org settings row instead of only `org_id IS NULL` | `BUG-10` | Phase 03 |
+| **Public Download for URL-Imported Videos** | **FIXED (Phase 03)** — Checks `playback/{id}/download.mp4` via S3 HEAD before `sourceKey` fallback | `BUG-14` | Phase 03 |
+| **R2 / ACL-Disabled Bucket Uploads (API)** | **FIXED (Phase 01)** — `S3_PUBLIC_ACL` respected across all API upload routes & logo delete | `BUG-11` | Phase 01 |
+| **Prod `S3_PUBLIC_BASE_URL` Safety Check** | **FIXED (Phase 01)** — `parseApiEnv` rejects missing/`/local-storage` URL in `NODE_ENV=production` | `BUG-12` | Phase 01 |
+| **Split API/Worker Direct Upload Staging** | **FIXED (Phase 01)** — `UPLOAD_DIR` aligned to `/data/uploads` + direct S3 staging | `BUG-17` | Phase 01 |
+| **Dev Vite Ports, Proxies & Prod Bundle Cleanliness** | **FIXED (Phase 01)** — Vite ports `5173`/`5174`, full proxies, dev SW off, `demo-stream.webm` out of prod | `BUG-19` | Phase 01 |
+| **AI Config Parity & Stale VTT Cleanup** | **FIXED (Phase 03)** — `AI_ENABLED` defaults synced, `/v1/config` checks `LLM_MODEL`, stale `subtitles.vtt` deleted on disable | `BUG-13` | Phase 03 |
+| **Exact Quality Badges (`1080p`/`1440p`) & File Size** | **FIXED (Phase 03)** — Preserves exact resolution labels; stores full 64-bit `fileSizeBytes` | `BUG-16` | Phase 03 |
+| **Mock-DB `groupBy` Pagination** | **FIXED (Phase 03)** — `mock-db` applies `orderBy`/`offset`/`limit` after grouping and logs unknown raw SQL warnings | `BUG-18` | Phase 03 |
+| **Cross-Portal Emoji Reactions** | **FIXED (Phase 04)** — Dashboard `ReactionBar` & `WatchPage` use `GET/POST /v1/playback/:id/reactions` with error alerts instead of posting comments | `BUG-09` | Phase 04 |
+| **Category Taxonomy & Sidebar Consistency** | **FIXED (Phase 04)** — Shared `@hovod/db/constants` taxonomy & slug normalization (`Tech` <-> `Technology`), non-empty `/c/Featured`, active `Library` sidebar state | `BUG-04` | Phase 04 |
+| **Full Catalog Pagination (`>60` / `>500`)** | **FIXED (Phase 04)** — Page-1 keyset emission, true SQL `COUNT(*)`, chunked hydration without `500`-row truncation, server-backed `PER_PAGE = 12` UI pagination | `BUG-15` | Phase 04 |
+| **Informational Footer Routes** | **FIXED (Phase 04)** — Real `InfoPage` (`/about`, `/press`, `/terms`, `/privacy`, `/contact`) composed with `ui/*` primitives; dead `sections/*` removed | `BUG-05` | Phase 04 |
 
-### Phase 06 — `StreamDock_UI.html` Forensic Audit & 100% UI Alignment (Completed & Verified)
-- [x] Seeded exact 30 reference videos (`DEMO_RAW_VIDEOS`) from `StreamDock_UI.html` (`Neon Nights: A Cinematic City Walk`, `Deep Focus — 3 Hour Lo-Fi Study Session`, `The Physics of a Perfect Free Kick`, etc.) with 16:9 thumbnails, durations, `4K`/`HD` badges, views, ratings (`85%`–`99%`), relative times, category tags, free/paid prices (`$2.99`–`$9.99`), and local `/demo-stream.webm` playback
-- [x] Sticky `h-14` top header with `#menuBtn`, `STREAMDOCK` crimson brand mark, centered live `#search` input (`/` shortcut + `#clearBtn`), `Trending` / `Top Rated` / `HD` quick filters, Upload button, Dark/Light theme switcher, and `SD` avatar badge
-- [x] Slide-out overlay `#drawer` (`Home`, `Trending`, `Subscriptions`, `Premium`, `Library`, `History`, `Watch Later`, `Liked Videos`, `Settings`) + sticky 16-category strip (`All`, `Newest`, `Popular`, `4K`, `Short`, `Free`, `Paid`, `Featured`, `Music`, `Gaming`, `Tech`, `Sports`, `Travel`, `Food`, `Science`, `Education`)
-- [x] 6-column responsive video grid (`#grid`, 12 cards per page), `#count` (`1–12 of 30 videos`) + `#sortLabel` status row, and numbered pagination (`#pagination`: `‹ 1 2 3 ›`)
-- [x] Full Watch View (`/watch/:playbackId`) with `"Now Playing"` header bar, interactive Paywall Overlay (`Premium Video`, `$4.99`, `#unlockBtn` `"Unlock Now"` -> `"Processing…"` -> `localStorage` unlock + `"<title>" unlocked!` Toast + `UNLOCKED • $4.99` badge), channel avatar initials, computed Like button, Save/Download/Share, crimson Rating progress bar, `#Tag` pills, Live Reactions, Comments, and Related Videos queue
+---
 
-### Phase 07 — Unified Users/Admin Auth & Strict Dev vs. Production Separation (Completed & Verified)
-- [x] Unified Users & Admin Auth (`apps/user/src/lib/auth.tsx` + `apps/user/src/components/AuthModal.tsx` + `apps/dashboard/src/lib/auth.ts`) sharing `HttpOnly` session cookies (`POST /v1/auth/session`) while keeping Bearer JWTs strictly in JS memory
-- [x] Local/Dev Mode (`NODE_ENV=development` -> `authMode: 'demo'`): seeds Demo Admin (`admin@demo.streamdock.local`) and Demo User (`member@demo.streamdock.local`) plus 30-video demo catalog, and enables one-click Dev Demo Quick Login in both Users Portal (`/`) and Admin Login (`/admin/login`)
-- [x] Production Mode (`NODE_ENV=production` -> `authMode: 'production'`, automatically active on `npm start` and Docker/Coolify builds): disables all demo accounts, demo routes (`/v1/auth/demo-login`, `/local-storage*`), demo catalog seeding, and mock DB/S3/Redis fallbacks, requiring real `JWT_SECRET` (>=32 chars), `DATABASE_URL`, `REDIS_URL`, and `S3_*` infrastructure
+## 2. Phase-by-Phase Actual Implements Log *(Updated Upon Completion)*
+
+- **Phase 01 (`COMPLETED`)**: R2/ACL-less API uploads (`S3_PUBLIC_ACL`), `ai_jobs` sync on manual AI upload, `S3_PUBLIC_BASE_URL` prod validation, unified `UPLOAD_DIR` + S3 direct-upload staging, clean Vite dev ports (`5173`/`5174`) & proxies, and `demo-stream.webm` removed from production bundle.
+- **Phase 02 (`COMPLETED`)**: Scoped session cookie to `Path=/v1`, attached Bearer token on `apps/user` API requests, verified live `users.tokenVersion` on playback/AI/comments, synced `WatchPage` comment identity on login, added role & `ADMIN_URL`-aware studio routing via `/v1/config`, and wrapped `apps/user` in `RootErrorBoundary`.
+- **Phase 03 (`COMPLETED`)**: Org branding resolution in `/v1/settings/public`, URL-import & fallback `download.mp4` downloads in `/v1/playback/:playbackId/download`, aligned `AI_ENABLED` + `LLM_MODEL` config checks & stale `subtitles.vtt` S3 cleanup, exact resolution quality labels & 64-bit rendition sizes, and `mock-db` `groupBy` sorting/pagination parity + SQL warning logs.
+- **Phase 04 (`COMPLETED`)**: Cross-portal `/v1/playback/:id/reactions` sync & error alerts in Dashboard, unified category taxonomy & normalization (`@hovod/db/constants`) across Dashboard/API/User, Page-1 keyset cursors + SQL `COUNT(*)` + unbounded filtered catalog + `PER_PAGE = 12` server pagination, and `InfoPage` footer routes (`/about`, `/press`, `/terms`, `/privacy`, `/contact`) replacing dead `sections/*`.
+- **Phase 05 (`COMPLETED`)**: Server-enforced paid video authoring (`priceCents`, `currency`, `tags`), paywall gating (`manifestUrl: null`, `402` download block, `owner`/`admin`-only studio bypass), Stripe Checkout + webhook `video_purchases` fulfillment, DB-backed `video_votes` ratings & `Top Rated` sort (zero fabricated `95%`/`96%`), and account-synced `/v1/me/library` + `/v1/me/purchases` across devices. **All 5 / 5 Phases Completed.**

@@ -141,7 +141,29 @@ export const ID_LENGTH = {
   REACTION: 12,
   INVITATION: 12,
   PASSWORD_RESET: 12,
+  VOTE: 16,
+  LIBRARY_ITEM: 16,
+  PURCHASE: 16,
 } as const;
+
+/** Viewer library list types synced per authenticated account */
+export const VIEWER_LIBRARY_LISTS = ['history', 'watch-later', 'liked'] as const;
+
+export type ViewerLibraryList = (typeof VIEWER_LIBRARY_LISTS)[number];
+
+/** Viewer rating vote options */
+export const VIDEO_VOTES = ['like', 'dislike'] as const;
+
+export type VideoVoteType = (typeof VIDEO_VOTES)[number];
+
+/** Video purchase statuses */
+export const VIDEO_PURCHASE_STATUS = {
+  PENDING: 'pending',
+  PAID: 'paid',
+  REFUNDED: 'refunded',
+} as const;
+
+export type VideoPurchaseStatus = (typeof VIDEO_PURCHASE_STATUS)[keyof typeof VIDEO_PURCHASE_STATUS];
 
 /** Custom metadata limits */
 export const METADATA_LIMITS = {
@@ -154,6 +176,100 @@ export const METADATA_LIMITS = {
 export const REACTION_EMOJIS = ['fire', 'heart', 'laugh', 'clap', 'mindblown', 'sad'] as const;
 
 export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
+
+export const REACTION_META: ReadonlyArray<{
+  key: ReactionEmoji;
+  symbol: string;
+  label: string;
+}> = [
+  { key: 'fire', symbol: '\u{1F525}', label: 'Fire' },
+  { key: 'heart', symbol: '\u{2764}\u{FE0F}', label: 'Love' },
+  { key: 'laugh', symbol: '\u{1F602}', label: 'Laugh' },
+  { key: 'clap', symbol: '\u{1F44F}', label: 'Clap' },
+  { key: 'mindblown', symbol: '\u{1F92F}', label: 'Mindblown' },
+  { key: 'sad', symbol: '\u{1F622}', label: 'Sad' },
+];
+
+/** Canonical topic categories shared across Admin Dashboard and User Portal */
+export const SUGGESTED_VIDEO_CATEGORIES = [
+  'Technology',
+  'Tutorials',
+  'Education',
+  'Design',
+  'Gaming',
+  'Music',
+  'Entertainment',
+  'Documentary',
+  'Science',
+  'Sports',
+  'Travel',
+  'Food',
+] as const;
+
+/** Special discovery / filter tabs shown ahead of topic categories in the User Portal */
+export const PORTAL_FILTER_TABS = [
+  'All',
+  'Newest',
+  'Popular',
+  '4K',
+  'Short',
+  'Free',
+  'Paid',
+  'Featured',
+] as const;
+
+/** Full unified category strip shown in the User Portal */
+export const PORTAL_CATEGORY_TABS = [
+  ...PORTAL_FILTER_TABS,
+  'Music',
+  'Gaming',
+  'Technology',
+  'Education',
+  'Tutorials',
+  'Design',
+  'Science',
+  'Sports',
+  'Travel',
+  'Food',
+  'Entertainment',
+  'Documentary',
+] as const;
+
+/** Legacy / shorthand slug aliases mapped to canonical category slugs */
+export const CATEGORY_SLUG_ALIASES: Record<string, string> = {
+  tech: 'technology',
+  tutorial: 'tutorials',
+  edu: 'education',
+  doc: 'documentary',
+  docs: 'documentary',
+  game: 'gaming',
+  games: 'gaming',
+};
+
+const CANONICAL_CATEGORY_NAMES = new Map<string, string>(
+  [...PORTAL_FILTER_TABS, ...SUGGESTED_VIDEO_CATEGORIES].map((name) => [
+    name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
+    name,
+  ]),
+);
+
+export function slugifyCategoryName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function normalizeCategorySlug(value: string): string {
+  const slug = slugifyCategoryName(value);
+  return CATEGORY_SLUG_ALIASES[slug] ?? slug;
+}
+
+export function canonicalCategoryLabel(value: string): string {
+  const normalized = normalizeCategorySlug(value);
+  return CANONICAL_CATEGORY_NAMES.get(normalized) ?? value.trim();
+}
 
 /* ─── Cloud Mode constants ─────────────────────────────── */
 

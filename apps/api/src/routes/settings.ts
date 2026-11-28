@@ -1,12 +1,21 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { eq, isNull, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, type SQL } from 'drizzle-orm';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { settings, ID_LENGTH, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
+import {
+  assets,
+  organizations,
+  settings,
+  ASSET_STATUS,
+  ASSET_VISIBILITY,
+  DEFAULT_SETTINGS,
+  ID_LENGTH,
+  S3_PATHS,
+} from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { s3Client } from '../s3.js';
+import { publicAcl, s3Client } from '../s3.js';
 
 /* ─── Helpers ────────────────────────────────────────────── */
 
@@ -14,11 +23,17 @@ function orgCondition(orgId: string | null | undefined): SQL {
   return orgId ? eq(settings.orgId, orgId) : isNull(settings.orgId);
 }
 
+function formatPublicRow(row: typeof settings.$inferSelect | undefined) {
+  return {
+    primaryColor: row?.primaryColor ?? DEFAULT_SETTINGS.PRIMARY_COLOR,
+    theme: row?.theme ?? DEFAULT_SETTINGS.THEME,
+    logoUrl: row?.logoKey ? `${env.S3_PUBLIC_BASE_URL}/${row.logoKey}` : null,
+  };
+}
+
 function formatRow(row: typeof settings.$inferSelect) {
   return {
-    primaryColor: row.primaryColor,
-    theme: row.theme,
-    logoUrl: row.logoKey ? `${env.S3_PUBLIC_BASE_URL}/${row.logoKey}` : null,
+    ...formatPublicRow(row),
     aiAutoTranscribe: row.aiAutoTranscribe === 'true',
     aiAutoChapter: row.aiAutoChapter === 'true',
   };
@@ -42,7 +57,68 @@ async function ensureSettingsRow(orgId: string | null | undefined) {
   return row!;
 }
 
+async function resolvePublicSettingsRow(query: { orgId?: string; playbackId?: string }) {
+  if (query.playbackId) {
+    const [asset] = await db
+      .select({ orgId: assets.orgId, visibility: assets.visibility })
+      .from(assets)
+      .where(and(eq(assets.playbackId, query.playbackId), eq(assets.status, ASSET_STATUS.READY)))
+      .limit(1);
+    if (asset && asset.visibility !== ASSET_VISIBILITY.PRIVATE && asset.orgId) {
+      const [row] = await db.select().from(settings).where(eq(settings.orgId, asset.orgId)).limit(1);
+      if (row) return row;
+    }
+    return undefined;
+  }
+
+  if (query.orgId) {
+    const [row] = await db.select().from(settings).where(eq(settings.orgId, query.orgId)).limit(1);
+    return row;
+  }
+
+  // Default public portal lookup: resolve the primary organization first (migrated or earliest org),
+  // then fall back to any org settings row or legacy global row (`org_id IS NULL`).
+  const [defaultOrg] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.slug, 'default'))
+    .limit(1);
+  const primaryOrg =
+    defaultOrg ??
+    (
+      await db
+        .select({ id: organizations.id })
+        .from(organizations)
+        .orderBy(asc(organizations.createdAt))
+        .limit(1)
+    )[0];
+
+  if (primaryOrg) {
+    const [orgSettings] = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.orgId, primaryOrg.id))
+      .limit(1);
+    if (orgSettings) return orgSettings;
+  }
+
+  const [anyOrgSettings] = await db
+    .select()
+    .from(settings)
+    .where(isNotNull(settings.orgId))
+    .limit(1);
+  if (anyOrgSettings) return anyOrgSettings;
+
+  const [legacyGlobalRow] = await db.select().from(settings).where(isNull(settings.orgId)).limit(1);
+  return legacyGlobalRow;
+}
+
 /* ─── Validation ─────────────────────────────────────────── */
+
+const publicSettingsQuery = z.object({
+  orgId: z.string().trim().min(1).max(64).optional(),
+  playbackId: z.string().trim().min(1).max(64).optional(),
+});
 
 const updateBody = z.object({
   primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Must be a valid hex color').optional(),
@@ -55,15 +131,12 @@ const updateBody = z.object({
 
 export async function settingsRoutes(app: FastifyInstance) {
 
-  /* ── Public endpoint (no auth) for embed/watch pages ────── */
-  app.get('/v1/settings/public', async () => {
-    const [row] = await db.select().from(settings).where(isNull(settings.orgId)).limit(1);
+  /* ── Public endpoint (no auth) for embed/watch/portal pages */
+  app.get<{ Querystring: Record<string, unknown> }>('/v1/settings/public', async (request) => {
+    const query = publicSettingsQuery.parse(request.query ?? {});
+    const row = await resolvePublicSettingsRow(query);
     return {
-      data: {
-        primaryColor: row?.primaryColor ?? DEFAULT_SETTINGS.PRIMARY_COLOR,
-        theme: row?.theme ?? DEFAULT_SETTINGS.THEME,
-        logoUrl: row?.logoKey ? `${env.S3_PUBLIC_BASE_URL}/${row.logoKey}` : null,
-      },
+      data: formatPublicRow(row),
     };
   });
 
@@ -125,7 +198,7 @@ export async function settingsRoutes(app: FastifyInstance) {
         Key: logoKey,
         Body: buffer,
         ContentType: contentType,
-        ACL: 'public-read',
+        ...(publicAcl ? { ACL: publicAcl } : {}),
       }));
 
       await db.update(settings).set({ logoKey }).where(eq(settings.id, row.id));
@@ -148,7 +221,7 @@ export async function settingsRoutes(app: FastifyInstance) {
     await s3Client.send(new DeleteObjectCommand({
       Bucket: env.S3_BUCKET,
       Key: row.logoKey,
-    }));
+    })).catch(() => {});
 
     await db.update(settings).set({ logoKey: null }).where(eq(settings.id, row.id));
     return { data: { deleted: true } };

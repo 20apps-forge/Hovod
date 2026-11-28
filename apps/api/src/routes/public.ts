@@ -5,19 +5,27 @@ import { db } from '../db.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { getThumbnailUrl } from '../services/asset.js';
 import {
+  canonicalCategoryLabel,
   decodeOffsetCursor,
   encodeOffsetCursor,
   formatMaxQualityLabel,
   makeKeysetCursor,
+  normalizeCategorySlug,
   parseKeysetCursor,
   parsePublicRelatedQuery,
   parsePublicVideosQuery,
   qualityToMinHeight,
   scoreRelatedCandidate,
-  slugifyCategory,
 } from '../services/public-catalog.js';
-
 import { extractDemoCatalogMeta } from '../services/demo-catalog-seed.js';
+import {
+  loadManagedOrgIds,
+  loadPurchasedAssetIds,
+  loadVoteStatsMap,
+  resolveAssetPricing,
+  resolveAuthenticatedViewer,
+  type AuthenticatedViewer,
+} from '../services/monetization.js';
 
 export interface PublicVideoItem {
   playbackId: string;
@@ -33,20 +41,29 @@ export interface PublicVideoItem {
   maxQuality: string | null;
   qualities: string[];
   views: number;
-  rating: number;
+  rating: number | null;
+  likesCount: number;
+  dislikesCount: number;
+  totalVotes: number;
+  priceCents: number;
   price: number;
+  currency: string;
   paid: boolean;
+  unlocked: boolean;
   tags: string[];
   reactionsCount: number;
   channelName: string | null;
 }
 
-const PUBLIC_ASSET_COLUMNS = {
+export const PUBLIC_ASSET_COLUMNS = {
   id: assets.id,
   orgId: assets.orgId,
   status: assets.status,
   visibility: assets.visibility,
   category: assets.category,
+  priceCents: assets.priceCents,
+  currency: assets.currency,
+  tags: assets.tags,
   title: assets.title,
   description: assets.description,
   playbackId: assets.playbackId,
@@ -56,12 +73,15 @@ const PUBLIC_ASSET_COLUMNS = {
   createdAt: assets.createdAt,
 };
 
-type PublicAssetRow = {
+export type PublicAssetRow = {
   id: string;
   orgId: string;
   status: string;
   visibility: string;
   category: string | null;
+  priceCents?: number | null;
+  currency?: string | null;
+  tags?: unknown;
   title: string;
   description: string | null;
   playbackId: string;
@@ -71,92 +91,109 @@ type PublicAssetRow = {
   createdAt: Date;
 };
 
-async function hydratePublicVideos(rows: PublicAssetRow[]): Promise<PublicVideoItem[]> {
-  if (rows.length === 0) return [];
-  const assetIds = rows.map((r) => r.id);
-  const orgIds = [...new Set(rows.map((r) => r.orgId))];
+const HYDRATION_CHUNK_SIZE = 250;
 
-  const [renditionRows, viewRows, reactionRows, orgRows] = await Promise.all([
-    db
-      .select({
-        assetId: renditions.assetId,
-        quality: renditions.quality,
-        height: renditions.height,
-      })
-      .from(renditions)
-      .where(inArray(renditions.assetId, assetIds)),
-    db
-      .select({
-        assetId: playbackSessions.assetId,
-        count: sql<number>`COUNT(*)`,
-      })
-      .from(playbackSessions)
-      .where(
-        and(
-          inArray(playbackSessions.assetId, assetIds),
-          or(gte(playbackSessions.watchedSec, 1), gte(playbackSessions.maxPositionSec, 1))!,
-        ),
-      )
-      .groupBy(playbackSessions.assetId),
-    db
-      .select({
-        assetId: reactions.assetId,
-        count: sql<number>`COUNT(*)`,
-      })
-      .from(reactions)
-      .where(inArray(reactions.assetId, assetIds))
-      .groupBy(reactions.assetId),
-    orgIds.length > 0
-      ? db
-          .select({ id: organizations.id, name: organizations.name })
-          .from(organizations)
-          .where(inArray(organizations.id, orgIds))
-      : Promise.resolve([]),
-  ]);
+function chunkArray<T>(items: T[], size: number): T[][] {
+  if (items.length <= size) return items.length > 0 ? [items] : [];
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export async function hydratePublicVideos(
+  rows: PublicAssetRow[],
+  viewer?: AuthenticatedViewer | null,
+): Promise<PublicVideoItem[]> {
+  if (rows.length === 0) return [];
+  const allAssetIds = rows.map((r) => r.id);
+  const assetChunks = chunkArray(allAssetIds, HYDRATION_CHUNK_SIZE);
+  const orgChunks = chunkArray([...new Set(rows.map((r) => r.orgId))], HYDRATION_CHUNK_SIZE);
 
   const renditionsByAsset = new Map<string, Array<{ quality: string; height: number }>>();
-  for (const r of renditionRows) {
-    const list = renditionsByAsset.get(r.assetId) ?? [];
-    list.push({ quality: r.quality, height: r.height });
-    renditionsByAsset.set(r.assetId, list);
-  }
-
   const viewsByAsset = new Map<string, number>();
-  for (const v of viewRows) viewsByAsset.set(v.assetId, Number(v.count ?? 0));
-
   const reactionsByAsset = new Map<string, number>();
-  for (const r of reactionRows) reactionsByAsset.set(r.assetId, Number(r.count ?? 0));
-
   const orgNameById = new Map<string, string>();
-  for (const o of orgRows) orgNameById.set(o.id, o.name);
+
+  const [voteStatsByAsset, purchasedAssetIds, managedOrgIds] = await Promise.all([
+    loadVoteStatsMap(allAssetIds),
+    loadPurchasedAssetIds(viewer?.userId, allAssetIds),
+    loadManagedOrgIds(viewer ?? null, [...new Set(rows.map((r) => r.orgId))]),
+    ...assetChunks.map(async (chunkIds) => {
+      const [renditionRows, viewRows, reactionRows] = await Promise.all([
+        db
+          .select({
+            assetId: renditions.assetId,
+            quality: renditions.quality,
+            height: renditions.height,
+          })
+          .from(renditions)
+          .where(inArray(renditions.assetId, chunkIds)),
+        db
+          .select({
+            assetId: playbackSessions.assetId,
+            count: sql<number>`COUNT(*)`,
+          })
+          .from(playbackSessions)
+          .where(
+            and(
+              inArray(playbackSessions.assetId, chunkIds),
+              or(gte(playbackSessions.watchedSec, 1), gte(playbackSessions.maxPositionSec, 1))!,
+            ),
+          )
+          .groupBy(playbackSessions.assetId),
+        db
+          .select({
+            assetId: reactions.assetId,
+            count: sql<number>`COUNT(*)`,
+          })
+          .from(reactions)
+          .where(inArray(reactions.assetId, chunkIds))
+          .groupBy(reactions.assetId),
+      ]);
+
+      for (const r of renditionRows) {
+        const list = renditionsByAsset.get(r.assetId) ?? [];
+        list.push({ quality: r.quality, height: r.height });
+        renditionsByAsset.set(r.assetId, list);
+      }
+      for (const v of viewRows) {
+        viewsByAsset.set(v.assetId, Number(v.count ?? 0));
+      }
+      for (const r of reactionRows) {
+        reactionsByAsset.set(r.assetId, Number(r.count ?? 0));
+      }
+    }),
+    ...orgChunks.map(async (chunkOrgIds) => {
+      const orgRows = await db
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(inArray(organizations.id, chunkOrgIds));
+      for (const o of orgRows) {
+        orgNameById.set(o.id, o.name);
+      }
+    }),
+  ]);
 
   return rows.map((row) => {
     const meta = extractDemoCatalogMeta(row.metadata);
     const assetRends = (renditionsByAsset.get(row.id) ?? []).sort((a, b) => b.height - a.height);
     const maxHeight = assetRends[0]?.height ?? null;
     const categoryName = row.category?.trim() || null;
-    const computedQuality = formatMaxQualityLabel(maxHeight);
-    const maxQuality =
-      meta.qualityLabel ||
-      (computedQuality === '1080p' || computedQuality === '1440p' || computedQuality === '720p'
-        ? 'HD'
-        : computedQuality);
+    const maxQuality = meta.qualityLabel || formatMaxQualityLabel(maxHeight);
     const baseViews = typeof meta.views === 'number' ? meta.views : 0;
     const liveViews = viewsByAsset.get(row.id) ?? 0;
-    const price = typeof meta.price === 'number' && meta.price > 0 ? meta.price : 0;
-    const rating = typeof meta.rating === 'number' ? meta.rating : 95;
-    const tags = Array.isArray(meta.tags) && meta.tags.length > 0
-      ? meta.tags
-      : categoryName
-        ? [categoryName]
-        : [];
+    const pricing = resolveAssetPricing(row, meta);
+    const voteStats = voteStatsByAsset.get(row.id);
+    const unlocked = !pricing.paid || Boolean(viewer && (managedOrgIds.has(row.orgId) || purchasedAssetIds.has(row.id)));
 
     return {
       playbackId: row.playbackId,
       title: row.title,
       description: row.description ?? null,
       category: categoryName,
-      categorySlug: categoryName ? slugifyCategory(categoryName) : null,
+      categorySlug: categoryName ? normalizeCategorySlug(categoryName) : null,
       durationSec: row.durationSec,
       durationLabel: meta.durationLabel ?? null,
       thumbnailUrl:
@@ -167,10 +204,16 @@ async function hydratePublicVideos(rows: PublicAssetRow[]): Promise<PublicVideoI
       maxQuality: maxQuality ?? 'HD',
       qualities: assetRends.map((r) => r.quality),
       views: baseViews + liveViews,
-      rating,
-      price,
-      paid: price > 0,
-      tags,
+      rating: voteStats?.rating ?? null,
+      likesCount: voteStats?.likesCount ?? 0,
+      dislikesCount: voteStats?.dislikesCount ?? 0,
+      totalVotes: voteStats?.totalVotes ?? 0,
+      priceCents: pricing.priceCents,
+      price: pricing.price,
+      currency: pricing.currency,
+      paid: pricing.paid,
+      unlocked,
+      tags: pricing.tags,
       reactionsCount: reactionsByAsset.get(row.id) ?? 0,
       channelName: meta.channelName || orgNameById.get(row.orgId) || 'StreamDock',
     };
@@ -181,7 +224,7 @@ export async function publicRoutes(app: FastifyInstance) {
   /* GET /v1/public/categories — Active public categories & video counts */
   app.get('/v1/public/categories', async () => {
     const rows = await db
-      .select({ category: assets.category, metadata: assets.metadata })
+      .select({ category: assets.category, tags: assets.tags, metadata: assets.metadata })
       .from(assets)
       .where(
         and(
@@ -194,29 +237,37 @@ export async function publicRoutes(app: FastifyInstance) {
     const addCategory = (rawName: string | null | undefined) => {
       const name = rawName?.trim();
       if (!name) return;
-      const slug = slugifyCategory(name);
+      const slug = normalizeCategorySlug(name);
       if (!slug) return;
+      const displayName = canonicalCategoryLabel(name);
       const existing = bySlug.get(slug);
       if (existing) {
         existing.count += 1;
       } else {
-        bySlug.set(slug, { slug, name, count: 1 });
+        bySlug.set(slug, { slug, name: displayName, count: 1 });
       }
     };
 
     for (const row of rows) {
       const meta = extractDemoCatalogMeta(row.metadata);
-      if (Array.isArray(meta.tags) && meta.tags.length > 0) {
-        const seen = new Set<string>();
-        for (const tag of meta.tags) {
-          const slug = slugifyCategory(tag);
-          if (slug && !seen.has(slug)) {
-            seen.add(slug);
-            addCategory(tag);
-          }
+      const seen = new Set<string>();
+      const sources: string[] = [];
+      if (Array.isArray(row.tags) && row.tags.length > 0) {
+        for (const tag of row.tags) {
+          if (typeof tag === 'string') sources.push(tag);
         }
-      } else {
-        addCategory(row.category);
+      } else if (Array.isArray(meta.tags) && meta.tags.length > 0) {
+        sources.push(...meta.tags);
+      }
+      if (row.category) {
+        sources.push(row.category);
+      }
+      for (const candidate of sources) {
+        const slug = normalizeCategorySlug(candidate);
+        if (slug && !seen.has(slug)) {
+          seen.add(slug);
+          addCategory(candidate);
+        }
       }
     }
 
@@ -229,6 +280,7 @@ export async function publicRoutes(app: FastifyInstance) {
   /* GET /v1/public/videos — Paginated public catalog with search & filters */
   app.get<{ Querystring: Record<string, unknown> }>('/v1/public/videos', async (request) => {
     const query = parsePublicVideosQuery(request.query);
+    const viewer = await resolveAuthenticatedViewer(request);
     const conditions = [
       eq(assets.status, ASSET_STATUS.READY),
       eq(assets.visibility, ASSET_VISIBILITY.PUBLIC),
@@ -264,48 +316,104 @@ export async function publicRoutes(app: FastifyInstance) {
 
     const rawCategory = query.category?.trim() ?? '';
     const categorySlug = rawCategory && rawCategory.toLowerCase() !== 'all'
-      ? slugifyCategory(rawCategory)
+      ? normalizeCategorySlug(rawCategory)
       : '';
     const qNeedle = query.q?.trim().toLowerCase() ?? '';
 
-    // Fast SQL keyset path when sorting newest without search or category filters
+    // Fast SQL keyset path (including page 1) when sorting newest without search or category filters
     if (query.sort === 'newest' && !categorySlug && !qNeedle) {
-      if (query.cursor) {
-        const cursor = parseKeysetCursor(query.cursor);
-        if (cursor) {
-          const cursorDate = new Date(cursor.createdAt);
-          conditions.push(
-            or(
-              lt(assets.createdAt, cursorDate),
-              and(eq(assets.createdAt, cursorDate), lt(assets.id, cursor.id)),
-            )!,
-          );
-          const rows = await db
-            .select(PUBLIC_ASSET_COLUMNS)
-            .from(assets)
-            .where(and(...conditions))
-            .orderBy(desc(assets.createdAt), desc(assets.id))
-            .limit(query.limit + 1);
+      const [countRow] = await db
+        .select({ count: sql<number>`COUNT(*)` })
+        .from(assets)
+        .where(and(...conditions));
+      const total = Number(countRow?.count ?? 0);
 
-          const hasMore = rows.length > query.limit;
-          const page = hasMore ? rows.slice(0, query.limit) : rows;
-          const last = page[page.length - 1];
-          const hydrated = await hydratePublicVideos(page);
+      if (!query.cursor) {
+        const rows = await db
+          .select(PUBLIC_ASSET_COLUMNS)
+          .from(assets)
+          .where(and(...conditions))
+          .orderBy(desc(assets.createdAt), desc(assets.id))
+          .limit(query.limit + 1);
 
-          return {
-            data: hydrated,
-            pagination: {
-              limit: query.limit,
-              total: hydrated.length,
-              hasMore,
-              nextCursor: hasMore && last ? makeKeysetCursor(last.createdAt, last.id) : null,
-            },
-          };
-        }
+        const hasMore = rows.length > query.limit;
+        const page = hasMore ? rows.slice(0, query.limit) : rows;
+        const last = page[page.length - 1];
+        const hydrated = await hydratePublicVideos(page, viewer);
+
+        return {
+          data: hydrated,
+          pagination: {
+            limit: query.limit,
+            total,
+            hasMore,
+            nextCursor: hasMore && last ? makeKeysetCursor(last.createdAt, last.id) : null,
+          },
+        };
       }
+
+      const keysetCursor = parseKeysetCursor(query.cursor);
+      if (keysetCursor) {
+        const cursorDate = new Date(keysetCursor.createdAt);
+        const pageConditions = [
+          ...conditions,
+          or(
+            lt(assets.createdAt, cursorDate),
+            and(eq(assets.createdAt, cursorDate), lt(assets.id, keysetCursor.id)),
+          )!,
+        ];
+        const rows = await db
+          .select(PUBLIC_ASSET_COLUMNS)
+          .from(assets)
+          .where(and(...pageConditions))
+          .orderBy(desc(assets.createdAt), desc(assets.id))
+          .limit(query.limit + 1);
+
+        const hasMore = rows.length > query.limit;
+        const page = hasMore ? rows.slice(0, query.limit) : rows;
+        const last = page[page.length - 1];
+        const hydrated = await hydratePublicVideos(page, viewer);
+
+        return {
+          data: hydrated,
+          pagination: {
+            limit: query.limit,
+            total,
+            hasMore,
+            nextCursor: hasMore && last ? makeKeysetCursor(last.createdAt, last.id) : null,
+          },
+        };
+      }
+
+      const offsetCursor = decodeOffsetCursor(query.cursor);
+      if (offsetCursor !== null) {
+        const rows = await db
+          .select(PUBLIC_ASSET_COLUMNS)
+          .from(assets)
+          .where(and(...conditions))
+          .orderBy(desc(assets.createdAt), desc(assets.id))
+          .limit(query.limit)
+          .offset(offsetCursor);
+
+        const hasMore = total > offsetCursor + rows.length;
+        const last = rows[rows.length - 1];
+        const hydrated = await hydratePublicVideos(rows, viewer);
+
+        return {
+          data: hydrated,
+          pagination: {
+            limit: query.limit,
+            total,
+            hasMore,
+            nextCursor: hasMore && last ? makeKeysetCursor(last.createdAt, last.id) : null,
+          },
+        };
+      }
+
+      throw new AppError(400, 'Invalid cursor');
     }
 
-    // Offset / full catalog filtering path (supports search across title/channel/tags, special categories Free/Paid/Popular/Newest/4K/Short, and numbered pagination)
+    // Offset / full catalog filtering path (unbounded SQL selection so catalogs >500 videos remain searchable and paginated cleanly)
     let offset = 0;
     if (query.cursor) {
       const decoded = decodeOffsetCursor(query.cursor);
@@ -317,10 +425,9 @@ export async function publicRoutes(app: FastifyInstance) {
       .select(PUBLIC_ASSET_COLUMNS)
       .from(assets)
       .where(and(...conditions))
-      .orderBy(desc(assets.createdAt), desc(assets.id))
-      .limit(500);
+      .orderBy(desc(assets.createdAt), desc(assets.id));
 
-    let hydrated = await hydratePublicVideos(candidateRows);
+    let hydrated = await hydratePublicVideos(candidateRows, viewer);
 
     if (qNeedle) {
       hydrated = hydrated.filter((v) => {
@@ -347,11 +454,22 @@ export async function publicRoutes(app: FastifyInstance) {
         hydrated = hydrated.filter((v) => !v.paid);
       } else if (categorySlug === 'paid') {
         hydrated = hydrated.filter((v) => v.paid);
+      } else if (categorySlug === 'featured') {
+        const taggedFeatured = hydrated.filter(
+          (v) =>
+            v.categorySlug === 'featured' ||
+            v.tags.some((t) => normalizeCategorySlug(t) === 'featured'),
+        );
+        if (taggedFeatured.length > 0) {
+          hydrated = taggedFeatured;
+        } else {
+          effectiveSort = 'top';
+        }
       } else {
         hydrated = hydrated.filter(
           (v) =>
             v.categorySlug === categorySlug ||
-            v.tags.some((t) => slugifyCategory(t) === categorySlug),
+            v.tags.some((t) => normalizeCategorySlug(t) === categorySlug),
         );
       }
     }
@@ -363,12 +481,16 @@ export async function publicRoutes(app: FastifyInstance) {
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
     } else if (effectiveSort === 'top') {
-      hydrated.sort(
-        (a, b) =>
-          b.rating - a.rating ||
+      hydrated.sort((a, b) => {
+        const ratingA = a.rating ?? -1;
+        const ratingB = b.rating ?? -1;
+        return (
+          ratingB - ratingA ||
+          b.likesCount - a.likesCount ||
           b.reactionsCount * 5 + b.views - (a.reactionsCount * 5 + a.views) ||
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      });
     }
 
     const total = hydrated.length;
@@ -426,7 +548,8 @@ export async function publicRoutes(app: FastifyInstance) {
         .orderBy(desc(assets.createdAt), desc(assets.id))
         .limit(60);
 
-      const hydrated = await hydratePublicVideos(candidates);
+      const viewer = await resolveAuthenticatedViewer(request);
+      const hydrated = await hydratePublicVideos(candidates, viewer);
       const viewsByPlayback = new Map(hydrated.map((v) => [v.playbackId, v.views]));
 
       const ranked = [...candidates]

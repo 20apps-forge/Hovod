@@ -6,6 +6,9 @@ export const assets = mysqlTable('assets', {
   status: varchar('status', { length: 32 }).notNull().default('created'),
   visibility: varchar('visibility', { length: 16 }).notNull().default('public'),
   category: varchar('category', { length: 64 }),
+  priceCents: int('price_cents').notNull().default(0),
+  currency: varchar('currency', { length: 8 }).notNull().default('usd'),
+  tags: json('tags').$type<string[] | null>(),
   sourceType: varchar('source_type', { length: 32 }).notNull().default('upload'),
   sourceKey: varchar('source_key', { length: 512 }),
   sourceUrl: varchar('source_url', { length: 2048 }),
@@ -169,6 +172,53 @@ export const reactions = mysqlTable('reactions', {
 }, (table) => ({
   playbackEmojiIdx: index('idx_reactions_playback_emoji').on(table.playbackId, table.emoji),
   assetIdIdx: index('idx_reactions_asset_id').on(table.assetId),
+}));
+
+/* ─── Video Votes table (like / dislike ratings) ────────── */
+
+export const videoVotes = mysqlTable('video_votes', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  assetId: varchar('asset_id', { length: 36 }).notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  playbackId: varchar('playback_id', { length: 64 }).notNull(),
+  voterKey: varchar('voter_key', { length: 80 }).notNull(),
+  vote: varchar('vote', { length: 16 }).notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
+}, (table) => ({
+  assetVoterUnique: uniqueIndex('uq_video_votes_asset_voter').on(table.assetId, table.voterKey),
+  playbackIdIdx: index('idx_video_votes_playback').on(table.playbackId),
+}));
+
+/* ─── Viewer Library & Video Purchases tables ───────────── */
+
+export const viewerLibraryItems = mysqlTable('viewer_library_items', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  userId: varchar('user_id', { length: 36 }).notNull().references(() => users.id, { onDelete: 'cascade' }),
+  assetId: varchar('asset_id', { length: 36 }).notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  playbackId: varchar('playback_id', { length: 64 }).notNull(),
+  listType: varchar('list_type', { length: 24 }).notNull(),
+  positionSec: int('position_sec').notNull().default(0),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
+}, (table) => ({
+  userAssetListUnique: uniqueIndex('uq_viewer_library_user_asset_list').on(table.userId, table.assetId, table.listType),
+  userListUpdatedIdx: index('idx_viewer_library_user_list').on(table.userId, table.listType, table.updatedAt),
+}));
+
+export const videoPurchases = mysqlTable('video_purchases', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  userId: varchar('user_id', { length: 36 }).notNull().references(() => users.id, { onDelete: 'cascade' }),
+  assetId: varchar('asset_id', { length: 36 }).notNull().references(() => assets.id, { onDelete: 'cascade' }),
+  playbackId: varchar('playback_id', { length: 64 }).notNull(),
+  stripeCheckoutSessionId: varchar('stripe_checkout_session_id', { length: 255 }),
+  amountCents: int('amount_cents').notNull(),
+  currency: varchar('currency', { length: 8 }).notNull().default('usd'),
+  status: varchar('status', { length: 24 }).notNull().default('paid'),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+  updatedAt: timestamp('updated_at').notNull().defaultNow().onUpdateNow(),
+}, (table) => ({
+  userAssetUnique: uniqueIndex('uq_video_purchases_user_asset').on(table.userId, table.assetId),
+  checkoutSessionIdx: index('idx_video_purchases_checkout').on(table.stripeCheckoutSessionId),
 }));
 
 /* ─── Auth & Organization tables ─────────────────────────── */

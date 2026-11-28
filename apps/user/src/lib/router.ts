@@ -20,6 +20,11 @@ export const USER_ROUTE_PATHS = {
   watchLater: '/watch-later',
   liked: '/liked',
   settings: '/settings',
+  about: '/about',
+  press: '/press',
+  terms: '/terms',
+  privacy: '/privacy',
+  contact: '/contact',
 } as const;
 
 export const BASE_CATEGORY_SLUGS = ['All', '4K', 'Short'] as const;
@@ -45,6 +50,22 @@ export function buildSearchUrl(filters: Partial<BrowseFilterState>): string {
 
 export function buildWatchUrl(playbackId: string): string {
   return `/watch/${encodeURIComponent(playbackId.trim())}`;
+}
+
+export function encodePageOffsetCursor(offset: number): string {
+  const json = JSON.stringify({ o: Math.max(0, Math.floor(offset)) });
+  return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function buildPageWindow(currentPage: number, totalPages: number, maxButtons = 7): number[] {
+  if (totalPages <= maxButtons) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const half = Math.floor(maxButtons / 2);
+  let start = Math.max(1, currentPage - half);
+  const end = Math.min(totalPages, start + maxButtons - 1);
+  start = Math.max(1, end - maxButtons + 1);
+  return Array.from({ length: end - start + 1 }, (_, idx) => start + idx);
 }
 
 export function parseBrowseParams(search: string, defaultSort: SortMode = 'newest'): BrowseFilterState {
@@ -85,6 +106,11 @@ export function routeTitleForPath(pathname: string, search = ''): string {
   if (pathname === '/watch-later') return 'Watch Later — StreamDock';
   if (pathname === '/liked') return 'Liked — StreamDock';
   if (pathname === '/settings') return 'Settings — StreamDock';
+  if (pathname === '/about') return 'About — StreamDock';
+  if (pathname === '/press') return 'Press — StreamDock';
+  if (pathname === '/terms') return 'Terms of Service — StreamDock';
+  if (pathname === '/privacy') return 'Privacy Policy — StreamDock';
+  if (pathname === '/contact') return 'Contact — StreamDock';
   if (pathname === '/search') {
     const q = new URLSearchParams(search).get('q')?.trim();
     return q ? `${q} — Search — StreamDock` : 'Search — StreamDock';

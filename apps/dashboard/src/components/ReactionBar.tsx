@@ -1,47 +1,71 @@
 import { useState } from 'react';
+import { REACTION_META, type ReactionEmoji } from '@hovod/db/constants';
 
 interface ReactionBarProps {
-  onReact: (emoji: string) => void;
+  counts: Record<string, number>;
+  userReactions: string[];
+  onToggle: (emoji: ReactionEmoji) => void;
+  pendingKey?: string | null;
   dark: boolean;
   accentColor: string;
 }
 
-const EMOJIS = [
-  { key: 'fire', char: '\u{1F525}' },
-  { key: 'heart', char: '\u{2764}\u{FE0F}' },
-  { key: 'laugh', char: '\u{1F602}' },
-  { key: 'clap', char: '\u{1F44F}' },
-  { key: 'mindblown', char: '\u{1F92F}' },
-  { key: 'sad', char: '\u{1F622}' },
-];
-
-export function ReactionBar({ onReact, dark, accentColor }: ReactionBarProps) {
+export function ReactionBar({
+  counts,
+  userReactions,
+  onToggle,
+  pendingKey = null,
+  dark,
+  accentColor,
+}: ReactionBarProps) {
   const [animating, setAnimating] = useState<string | null>(null);
 
-  const handleClick = (emoji: typeof EMOJIS[number]) => {
-    setAnimating(emoji.key);
-    setTimeout(() => setAnimating(null), 500);
-    onReact(emoji.char);
+  const handleClick = (key: ReactionEmoji) => {
+    if (pendingKey) return;
+    setAnimating(key);
+    setTimeout(() => setAnimating(null), 400);
+    onToggle(key);
   };
 
   return (
-    <div className="flex items-center justify-center gap-1">
-      {EMOJIS.map((emoji) => {
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="dashboard-reaction-bar">
+      {REACTION_META.map((emoji) => {
+        const count = counts[emoji.key] ?? 0;
+        const active = userReactions.includes(emoji.key);
         const isAnimating = animating === emoji.key;
         return (
           <button
             key={emoji.key}
-            onClick={() => handleClick(emoji)}
+            type="button"
+            disabled={Boolean(pendingKey)}
+            onClick={() => handleClick(emoji.key)}
+            aria-label={emoji.label}
+            aria-pressed={active}
+            data-reaction={emoji.key}
             className={`
-              w-10 h-10 rounded-full flex items-center justify-center text-lg transition-all duration-200
-              ${isAnimating ? 'scale-125' : 'hover:scale-110 active:scale-95'}
-              ${dark ? 'hover:bg-zinc-800/80' : 'hover:bg-zinc-100'}
+              h-8 px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs transition-all duration-150
+              disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer
+              ${active
+                ? dark
+                  ? 'border-zinc-500 text-zinc-100 bg-zinc-800/90'
+                  : 'border-zinc-400 text-zinc-900 bg-zinc-100'
+                : dark
+                  ? 'border-zinc-800 text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200'
+                  : 'border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'}
             `}
-            style={isAnimating ? { backgroundColor: accentColor + '15' } : undefined}
+            style={
+              active
+                ? {
+                    borderColor: accentColor,
+                    backgroundColor: accentColor + '18',
+                  }
+                : undefined
+            }
           >
-            <span className={isAnimating ? 'animate-bounce' : ''}>
-              {emoji.char}
+            <span className={`text-sm leading-none ${isAnimating ? 'scale-125 transition-transform' : ''}`}>
+              {emoji.symbol}
             </span>
+            {count > 0 && <span className="tabular-nums font-medium">{count}</span>}
           </button>
         );
       })}

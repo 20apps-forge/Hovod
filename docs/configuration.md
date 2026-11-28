@@ -91,9 +91,9 @@ Read by the worker (and mirrored on the API so `GET /v1/config` can advertise th
 | `LLM_API_KEY` | — | API key for the LLM |
 | `LLM_MODEL` | provider default | e.g. `gpt-4o-mini`, `openai/gpt-oss-120b` (Groq), `llama3.1` (Ollama). Groq retires models on a schedule — a decommissioned id answers 404 and chapters stop; see [Groq deprecations](https://console.groq.com/docs/deprecations) |
 | `LLM_API_URL` | provider default | Custom base URL (`custom` provider, or a local OpenAI-compatible server) |
-| `AI_ENABLED` | worker `true`, API `false` | Set `false` to disable AI even when the keys are present |
+| `AI_ENABLED` | `true` | Set `false` to disable AI even when the keys are present |
 
-Transcription needs `WHISPER_API_URL` **and** `WHISPER_API_KEY`; chapters additionally need `LLM_PROVIDER` and `LLM_API_KEY`. Audio is split into 10-minute chunks and merged with offset timestamps, so long recordings are not limited by the provider's 25 MB request ceiling. A fully local stack is described in the [README](../README.md#100-local--sovereign-setup).
+Transcription needs `WHISPER_API_URL` **and** `WHISPER_API_KEY`; chapters additionally need `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL`. Audio is split into 10-minute chunks and merged with offset timestamps, so long recordings are not limited by the provider's 25 MB request ceiling. A fully local stack is described in the [README](../README.md#100-local--sovereign-setup).
 
 ### Cloud mode (optional — paid plans)
 

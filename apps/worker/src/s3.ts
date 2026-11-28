@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { readdir, stat, lstat } from 'node:fs/promises';
 import path from 'node:path';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { env } from './env.js';
 
 export const s3 = new S3Client({
@@ -112,4 +112,13 @@ export async function uploadDirectory(root: string, prefix: string): Promise<voi
       })
     );
   }
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  await withRetry(() =>
+    s3.send(new DeleteObjectCommand({
+      Bucket: env.S3_BUCKET,
+      Key: key,
+    })),
+  );
 }

@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
 import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
@@ -24,7 +24,7 @@ import { createAnalyticsWorker } from './analytics-worker.js';
 import { ffprobe, getFfmpegCapabilities, type SourceProbe } from './ffmpeg.js';
 import { detectHardware } from './hardware.js';
 import { ensureFreeSpace, sweepStaleJobDirs, JOB_DIR_PREFIX } from './scratch.js';
-import { s3, uploadDirectory, publicAcl } from './s3.js';
+import { s3, uploadDirectory, deleteObject, publicAcl } from './s3.js';
 import { generateThumbnails } from './thumbnails.js';
 import {
   filterLadder,
@@ -44,8 +44,6 @@ const MAX_SOURCE_SIZE_BYTES = 50 * 1024 * 1024 * 1024; // 50 GB
 const MAX_ERROR_MESSAGE_LENGTH = 1000;
 /** Scratch space required relative to the source size (source + HLS rungs + MP4 remux) */
 const SCRATCH_MULTIPLIER = 3;
-/** MySQL INT upper bound for renditions.file_size_bytes */
-const MAX_INT32 = 2_147_483_647;
 const INTERRUPTED_MESSAGE = 'Processing was interrupted — click Retry';
 /** BullMQ states in which a job is still going to run (or is running) */
 const LIVE_JOB_STATES = new Set(['active', 'waiting', 'delayed', 'prioritized', 'waiting-children']);
@@ -533,6 +531,11 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
           assetId, aiJobId, sourcePath, outputDir: tmpDir, durationSec: probe.duration,
           audioStreamIndex: probe.audioStreamIndex, db, aiOptions,
         });
+        if (aiOptions?.subtitles === false) {
+          await deleteObject(`${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${S3_PATHS.AI_SUBTITLES}`).catch((err) => {
+            console.warn(`[worker] Failed to delete stale subtitles for asset ${assetId}:`, (err as Error).message);
+          });
+        }
         if (ran) {
           const aiDir = path.join(tmpDir, 'ai');
           await uploadDirectory(aiDir, `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/ai`);
@@ -558,16 +561,19 @@ async function runPostReadyPhase({ asset, assetId, sourcePath, tmpDir, probe, cl
     duration: Math.round(probe.duration),
   }, asset.orgId).catch(() => {});
 
-  /* Upload original source to S3 for download feature */
+  /* Upload original source to S3 for download feature if not already staged by API */
   if (asset.sourceKey && cleanupSourceDir) {
     try {
-      console.log('[worker] Uploading source to S3 for archival...');
-      await s3.send(new PutObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: asset.sourceKey,
-        Body: createReadStream(sourcePath),
-        ContentType: 'video/mp4',
-      }));
+      const exists = await s3.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey })).then(() => true, () => false);
+      if (!exists) {
+        console.log('[worker] Uploading source to S3 for archival...');
+        await s3.send(new PutObjectCommand({
+          Bucket: env.S3_BUCKET,
+          Key: asset.sourceKey,
+          Body: createReadStream(sourcePath),
+          ContentType: 'video/mp4',
+        }));
+      }
     } catch (err) {
       console.warn('[worker] Source upload to S3 failed (non-fatal):', (err as Error).message);
     }
@@ -660,7 +666,7 @@ async function processTranscodeJob(job: Job): Promise<void> {
         width: output.width,
         height: output.height,
         bitrateKbps: output.videoBitrateKbps,
-        fileSizeBytes: Math.min(output.segmentBytes, MAX_INT32),
+        fileSizeBytes: output.segmentBytes,
         codec: 'h264',
         playlistPath: `${S3_PATHS.PLAYBACK_PREFIX}/${assetId}/${output.playlistPath}`,
       });

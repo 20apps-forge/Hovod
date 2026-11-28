@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  checkoutPlaybackVideo,
+  deleteViewerLibraryItem,
   fetchAuxiliaryJson,
   fetchComments,
   fetchDownloadUrl,
   fetchPlaybackDetail,
   fetchReactions,
   fetchRelatedVideos,
+  fetchViewerLibrary,
   formatRelativeTime,
   htmlToCleanText,
   postComment,
   REACTION_LIST,
+  syncVideoCheckout,
   toggleReaction,
+  upsertViewerLibraryItem,
+  votePlaybackVideo,
   type ChapterItem,
   type CommentItem,
   type PlaybackDetail,
@@ -20,15 +26,13 @@ import {
   type TranscriptData,
 } from '../lib/api.js';
 import { getAnalyticsSessionId } from '../lib/analytics.js';
+import { usePortalAuth } from '../lib/auth.js';
 import { cn } from '../lib/cn.js';
 import {
   HISTORY_STORAGE_KEY,
-  isVideoUnlocked,
   LIKED_STORAGE_KEY,
   readLibraryEntries,
-  readUnlockedIds,
   readViewerIdentity,
-  unlockVideoId,
   upsertLibraryEntry,
   WATCH_LATER_STORAGE_KEY,
   writeLibraryEntries,
@@ -59,7 +63,7 @@ import {
 } from '../components/ui/index.js';
 import { VideoPlayer } from '../components/VideoPlayer.js';
 
-function toggleSavedEntry(
+function toggleLocalSavedEntry(
   key: string,
   entry: Omit<LibraryEntry, 'savedAt'>,
 ): { saved: boolean; persisted: boolean } {
@@ -72,9 +76,16 @@ function toggleSavedEntry(
   return { saved: !exists, persisted };
 }
 
+function formatCompactCount(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (count >= 1_000) return `${Math.round(count / 1_000)}K`;
+  return String(count);
+}
+
 export function WatchPage() {
   const { playbackId = '' } = useParams<{ playbackId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { showToast } = useToast();
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -97,11 +108,15 @@ export function WatchPage() {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [downloading, setDownloading] = useState(false);
 
-  const [liked, setLiked] = useState(false);
+  const [voting, setVoting] = useState(false);
   const [savedLater, setSavedLater] = useState(false);
-  const [unlocked, setUnlocked] = useState<boolean>(() => isVideoUnlocked(playbackId));
-  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => readUnlockedIds());
+  const [savingLater, setSavingLater] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+
+  const { user, token, openAuthModal } = usePortalAuth();
+  const isSignedIn = Boolean(user && token);
+  const lastLoadedTokenRef = useRef<string | null>(null);
 
   // Comment form state
   const savedId = useMemo(() => readViewerIdentity(), []);
@@ -114,15 +129,84 @@ export function WatchPage() {
   const sessionId = useMemo(() => getAnalyticsSessionId(playbackId), [playbackId]);
 
   useEffect(() => {
-    setLiked(readLibraryEntries(LIKED_STORAGE_KEY).some((item) => item.playbackId === playbackId));
-    setSavedLater(
-      readLibraryEntries(WATCH_LATER_STORAGE_KEY).some((item) => item.playbackId === playbackId),
-    );
-    setUnlocked(isVideoUnlocked(playbackId));
-    setUnlockedIds(readUnlockedIds());
-    setUnlocking(false);
-  }, [playbackId]);
+    if (user) {
+      setAuthorName(user.name);
+      setAuthorEmail(user.email);
+    }
+  }, [user]);
 
+  // Reload playback detail automatically whenever auth state changes (e.g. sign in / sign out)
+  useEffect(() => {
+    const current = token ?? null;
+    if (lastLoadedTokenRef.current !== current) {
+      lastLoadedTokenRef.current = current;
+      setUnlockError(null);
+      setReloadNonce((n) => n + 1);
+    }
+  }, [token]);
+
+  // Handle Stripe Checkout return (?checkout_session_id= or ?checkout=canceled)
+  const checkoutSessionParam = searchParams.get('checkout_session_id');
+  const checkoutCanceledParam = searchParams.get('checkout');
+  useEffect(() => {
+    if (!playbackId) return;
+    if (checkoutCanceledParam === 'canceled') {
+      showToast('Checkout canceled', 'info');
+      navigate(buildWatchUrl(playbackId), { replace: true });
+      return;
+    }
+    if (!checkoutSessionParam || !isSignedIn) return;
+
+    let active = true;
+    setUnlocking(true);
+    setUnlockError(null);
+    syncVideoCheckout(playbackId, checkoutSessionParam)
+      .then((res) => {
+        if (!active) return;
+        if (res.unlocked) {
+          showToast('Video unlocked!', 'success');
+          setReloadNonce((n) => n + 1);
+        } else {
+          showToast(`Payment status: ${res.status}`, 'info');
+        }
+        navigate(buildWatchUrl(playbackId), { replace: true });
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Unable to confirm checkout';
+        setUnlockError(msg);
+        showToast(msg, 'error');
+        navigate(buildWatchUrl(playbackId), { replace: true });
+      })
+      .finally(() => {
+        if (active) setUnlocking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [playbackId, checkoutSessionParam, checkoutCanceledParam, isSignedIn, navigate, showToast]);
+
+  // Reset per-video ephemeral UI state
+  useEffect(() => {
+    setUnlockError(null);
+    setUnlocking(false);
+    if (!isSignedIn) {
+      setSavedLater(
+        readLibraryEntries(WATCH_LATER_STORAGE_KEY).some((item) => item.playbackId === playbackId),
+      );
+      return;
+    }
+    const controller = new AbortController();
+    fetchViewerLibrary('watch-later', 100, controller.signal)
+      .then((items) => {
+        setSavedLater(items.some((i) => i.playbackId === playbackId));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [playbackId, isSignedIn]);
+
+  // Fetch playback detail, related, comments, reactions
   useEffect(() => {
     if (!playbackId) return;
     const controller = new AbortController();
@@ -137,27 +221,34 @@ export function WatchPage() {
     setReactionCounts({});
     setUserReactions([]);
 
-    fetchPlaybackDetail(playbackId, controller.signal)
+    fetchPlaybackDetail(playbackId, controller.signal, sessionId)
       .then((data) => {
         setDetail(data);
         setLoading(false);
         document.title = `${data.title} — StreamDock`;
 
-        upsertLibraryEntry(HISTORY_STORAGE_KEY, {
-          playbackId: data.playbackId,
-          title: data.title,
-          thumbnailUrl: data.thumbnailUrl,
-          durationSec: data.durationSec,
-          durationLabel: data.durationLabel ?? null,
-          qualityLabel: data.qualityLabel ?? null,
-          category: data.category ?? null,
-          channelName: data.channelName ?? null,
-          viewsCount: data.views ?? null,
-          rating: data.rating ?? null,
-          timeAgo: data.timeAgoLabel ?? null,
-          price: data.price ?? null,
-          paid: data.paid ?? null,
-        });
+        if (isSignedIn) {
+          upsertViewerLibraryItem({
+            playbackId: data.playbackId,
+            listType: 'history',
+          }).catch(() => {});
+        } else {
+          upsertLibraryEntry(HISTORY_STORAGE_KEY, {
+            playbackId: data.playbackId,
+            title: data.title,
+            thumbnailUrl: data.thumbnailUrl,
+            durationSec: data.durationSec,
+            durationLabel: data.durationLabel ?? null,
+            qualityLabel: data.qualityLabel ?? null,
+            category: data.category ?? null,
+            channelName: data.channelName ?? null,
+            viewsCount: data.views ?? null,
+            rating: data.rating ?? null,
+            timeAgo: data.timeAgoLabel ?? null,
+            price: data.price ?? null,
+            paid: data.paid ?? null,
+          });
+        }
 
         if (data.ai?.chaptersUrl && data.publicSettings?.showChapters !== false) {
           fetchAuxiliaryJson<{ chapters?: ChapterItem[] }>(data.ai.chaptersUrl, controller.signal)
@@ -196,7 +287,7 @@ export function WatchPage() {
       });
 
     return () => controller.abort();
-  }, [playbackId, sessionId, reloadNonce]);
+  }, [playbackId, sessionId, reloadNonce, isSignedIn]);
 
   const seekTo = useCallback((sec: number) => {
     const el = videoRef.current;
@@ -221,20 +312,82 @@ export function WatchPage() {
     paid: d.paid ?? null,
   });
 
-  const handleToggleLike = () => {
-    if (!detail) return;
-    const result = toggleSavedEntry(LIKED_STORAGE_KEY, buildEntryPayload(detail));
-    if (!result.persisted) {
-      showToast('Failed to update liked videos', 'error');
-      return;
+  const handleVote = async (target: 'like' | 'dislike') => {
+    if (!detail || voting) return;
+    const nextVote = detail.viewerVote === target ? null : target;
+    setVoting(true);
+    try {
+      const updated = await votePlaybackVideo(detail.playbackId, nextVote, sessionId);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              rating: updated.rating,
+              likesCount: updated.likesCount,
+              dislikesCount: updated.dislikesCount,
+              totalVotes: updated.totalVotes,
+              viewerVote: updated.viewerVote,
+            }
+          : prev,
+      );
+
+      if (!isSignedIn) {
+        const existingLiked = readLibraryEntries(LIKED_STORAGE_KEY);
+        if (nextVote === 'like') {
+          upsertLibraryEntry(LIKED_STORAGE_KEY, {
+            ...buildEntryPayload(detail),
+            rating: updated.rating,
+          });
+        } else {
+          writeLibraryEntries(
+            LIKED_STORAGE_KEY,
+            existingLiked.filter((item) => item.playbackId !== detail.playbackId),
+          );
+        }
+      }
+
+      if (nextVote === 'like') {
+        showToast('Added to Liked Videos', 'success');
+      } else if (nextVote === 'dislike') {
+        showToast('Feedback recorded', 'info');
+      } else {
+        showToast('Vote removed', 'info');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update vote';
+      showToast(msg, 'error');
+    } finally {
+      setVoting(false);
     }
-    setLiked(result.saved);
-    showToast(result.saved ? 'Added to Liked Videos' : 'Removed from Liked Videos', 'success');
   };
 
-  const handleToggleWatchLater = () => {
-    if (!detail) return;
-    const result = toggleSavedEntry(WATCH_LATER_STORAGE_KEY, buildEntryPayload(detail));
+  const handleToggleWatchLater = async () => {
+    if (!detail || savingLater) return;
+    if (isSignedIn) {
+      setSavingLater(true);
+      try {
+        if (savedLater) {
+          await deleteViewerLibraryItem('watch-later', detail.playbackId);
+          setSavedLater(false);
+          showToast('Removed from Watch Later', 'info');
+        } else {
+          await upsertViewerLibraryItem({
+            playbackId: detail.playbackId,
+            listType: 'watch-later',
+          });
+          setSavedLater(true);
+          showToast('Saved to Watch Later', 'success');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to update Watch Later';
+        showToast(msg, 'error');
+      } finally {
+        setSavingLater(false);
+      }
+      return;
+    }
+
+    const result = toggleLocalSavedEntry(WATCH_LATER_STORAGE_KEY, buildEntryPayload(detail));
     if (!result.persisted) {
       showToast('Failed to update Watch Later', 'error');
       return;
@@ -243,21 +396,36 @@ export function WatchPage() {
     showToast(result.saved ? 'Saved to Watch Later' : 'Removed from Watch Later', 'success');
   };
 
-  const handleUnlock = () => {
-    if (!detail || unlocked || unlocking) return;
+  const handleUnlock = async () => {
+    if (!detail || unlocking) return;
+    if (!isSignedIn) {
+      setUnlockError('Sign in to purchase and unlock this video.');
+      showToast('Sign in to purchase this video', 'info');
+      openAuthModal();
+      return;
+    }
+
     setUnlocking(true);
-    window.setTimeout(() => {
-      unlockVideoId(detail.playbackId);
-      setUnlocked(true);
-      setUnlockedIds(readUnlockedIds());
+    setUnlockError(null);
+    try {
+      const res = await checkoutPlaybackVideo(detail.playbackId);
+      if (res.checkoutUrl) {
+        window.location.href = res.checkoutUrl;
+        return;
+      }
+      if (res.unlocked) {
+        const shortTitle =
+          detail.title.length > 28 ? `${detail.title.slice(0, 28)}…` : detail.title;
+        showToast(`"${shortTitle}" unlocked!`, 'success');
+        setReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start checkout';
+      setUnlockError(msg);
+      showToast(msg, 'error');
+    } finally {
       setUnlocking(false);
-      const shortTitle =
-        detail.title.length > 28 ? `${detail.title.slice(0, 28)}…` : detail.title;
-      showToast(`"${shortTitle}" unlocked!`, 'success');
-      window.setTimeout(() => {
-        videoRef.current?.play().catch(() => {});
-      }, 60);
-    }, 650);
+    }
   };
 
   const handleCopyLink = async () => {
@@ -391,12 +559,23 @@ export function WatchPage() {
     );
   }
 
-  const isPaid = Boolean(detail.paid || (typeof detail.price === 'number' && detail.price > 0));
-  const isLocked = isPaid && !unlocked;
-  const ratingVal = typeof detail.rating === 'number' ? detail.rating : 96;
-  const dislikeVal = Math.max(0, 100 - ratingVal);
+  const isPaid = Boolean(
+    detail.paid ||
+      (typeof detail.priceCents === 'number' && detail.priceCents > 0) ||
+      (typeof detail.price === 'number' && detail.price > 0),
+  );
+  const isUnlocked = Boolean(!isPaid || detail.unlocked);
+  const isLocked = Boolean(detail.paymentRequired || (isPaid && !isUnlocked) || !detail.manifestUrl);
+
+  const hasRating = typeof detail.rating === 'number' && Number.isFinite(detail.rating);
+  const ratingVal = hasRating ? detail.rating! : null;
+  const dislikePercent = ratingVal !== null ? Math.max(0, 100 - ratingVal) : null;
+  const likesCount = detail.likesCount ?? 0;
+  const dislikesCount = detail.dislikesCount ?? 0;
+  const isLiked = detail.viewerVote === 'like';
+  const isDisliked = detail.viewerVote === 'dislike';
+
   const viewsVal = typeof detail.views === 'number' ? detail.views : 0;
-  const likeCountLabel = formatViews(Math.round(viewsVal * (ratingVal / 100))).replace(' views', '');
   const timeLabel = detail.timeAgoLabel || formatRelativeTime(detail.createdAt);
   const qualityLabel = detail.qualityLabel || 'HD';
   const channelName = detail.channelName || 'StreamDock';
@@ -471,14 +650,27 @@ export function WatchPage() {
                     data-testid="unlock-video-btn"
                     className="h-10 px-6 rounded-[var(--sd-radius-lg)] bg-amber-400 text-[#0f0f0f] text-xs font-semibold hover:bg-amber-300 disabled:opacity-65 transition-colors inline-flex items-center gap-2 cursor-pointer"
                   >
-                    {unlocking ? 'Processing…' : 'Unlock Now'}
+                    {unlocking
+                      ? 'Processing…'
+                      : isSignedIn
+                        ? 'Unlock Now'
+                        : 'Sign in & Unlock'}
                   </button>
+                  {unlockError && (
+                    <p
+                      className="text-xs text-red-400 max-w-sm"
+                      role="alert"
+                      data-testid="paywall-error"
+                    >
+                      {unlockError}
+                    </p>
+                  )}
                   <p className="text-[10px] text-neutral-400">One-time purchase • Lifetime access</p>
                 </div>
               </div>
             ) : (
               <VideoPlayer
-                url={detail.manifestUrl}
+                url={detail.manifestUrl ?? ''}
                 poster={detail.thumbnailUrl}
                 playbackId={detail.playbackId}
                 owner={Boolean(detail.canEdit)}
@@ -501,7 +693,7 @@ export function WatchPage() {
                 <span className="px-2 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-success-soft)] text-[var(--sd-success-text)] border border-[var(--sd-success)]/30 text-[10px] font-semibold tracking-wide">
                   FREE
                 </span>
-              ) : unlocked ? (
+              ) : isUnlocked ? (
                 <span className="px-2 py-0.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-success-soft)] text-[var(--sd-success-text)] border border-[var(--sd-success)]/30 text-[10px] font-semibold tracking-wide">
                   UNLOCKED • {formatPrice(detail.price)}
                 </span>
@@ -544,25 +736,49 @@ export function WatchPage() {
               <button
                 id="likeBtn"
                 type="button"
-                onClick={handleToggleLike}
+                disabled={voting}
+                onClick={() => handleVote('like')}
                 data-testid="watch-like-btn"
+                aria-pressed={isLiked}
                 className={cn(
-                  'h-8 px-3 rounded-[var(--sd-radius-md)] border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
-                  liked
+                  'h-8 px-3 rounded-[var(--sd-radius-md)] border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums disabled:opacity-60',
+                  isLiked
                     ? 'bg-[var(--sd-accent-soft)] text-[var(--sd-accent)] border-[var(--sd-accent)]'
                     : 'bg-[var(--sd-surface)] text-[var(--sd-text)] border-[var(--sd-border)] hover:bg-[var(--sd-surface-hover)]',
                 )}
               >
                 <HeartIcon className="w-3.5 h-3.5" />
-                <span id="mLikeCount">{liked ? `Liked (${likeCountLabel})` : likeCountLabel}</span>
+                <span id="mLikeCount">
+                  {isLiked ? 'Liked' : 'Like'} ({formatCompactCount(likesCount)})
+                </span>
+              </button>
+
+              <button
+                id="dislikeBtn"
+                type="button"
+                disabled={voting}
+                onClick={() => handleVote('dislike')}
+                data-testid="watch-dislike-btn"
+                aria-pressed={isDisliked}
+                aria-label="Dislike"
+                className={cn(
+                  'h-8 px-2.5 rounded-[var(--sd-radius-md)] border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer tabular-nums disabled:opacity-60',
+                  isDisliked
+                    ? 'bg-[var(--sd-danger-soft)] text-[var(--sd-danger)] border-[var(--sd-danger)]'
+                    : 'bg-[var(--sd-surface)] text-[var(--sd-text-muted)] border-[var(--sd-border)] hover:bg-[var(--sd-surface-hover)] hover:text-[var(--sd-text)]',
+                )}
+              >
+                <span>👎</span>
+                <span id="mDislikeCount">{formatCompactCount(dislikesCount)}</span>
               </button>
 
               <button
                 type="button"
+                disabled={savingLater}
                 onClick={handleToggleWatchLater}
                 data-testid="watch-later-btn"
                 className={cn(
-                  'h-8 px-3 rounded-[var(--sd-radius-md)] border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer',
+                  'h-8 px-3 rounded-[var(--sd-radius-md)] border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60',
                   savedLater
                     ? 'bg-[var(--sd-accent-soft)] text-[var(--sd-accent)] border-[var(--sd-accent)]'
                     : 'bg-[var(--sd-surface)] text-[var(--sd-text)] border-[var(--sd-border)] hover:bg-[var(--sd-surface-hover)]',
@@ -596,21 +812,33 @@ export function WatchPage() {
             </div>
           </div>
 
-          {/* Rating Progress Bar */}
-          <div className="flex items-center gap-2.5" data-testid="rating-bar">
-            <span id="mLike" className="text-[11px] font-semibold text-[var(--sd-text)] w-9 text-right">
-              {ratingVal}%
-            </span>
-            <div className="flex-1 h-1.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-surface-hover)] overflow-hidden">
-              <div
-                id="mBar"
-                className="h-full bg-[var(--sd-accent)] transition-all duration-500"
-                style={{ width: `${ratingVal}%` }}
-              />
-            </div>
-            <span id="mDislike" className="text-[11px] text-[var(--sd-text-subtle)] w-9">
-              {dislikeVal}%
-            </span>
+          {/* Real DB Rating Progress Bar */}
+          <div className="flex items-center gap-2.5 tabular-nums" data-testid="rating-bar">
+            {ratingVal !== null && dislikePercent !== null ? (
+              <>
+                <span id="mLike" className="text-[11px] font-semibold text-[var(--sd-text)] w-9 text-right">
+                  {ratingVal}%
+                </span>
+                <div className="flex-1 h-1.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-surface-hover)] overflow-hidden">
+                  <div
+                    id="mBar"
+                    className="h-full bg-[var(--sd-accent)] transition-all duration-500"
+                    style={{ width: `${ratingVal}%` }}
+                  />
+                </div>
+                <span id="mDislike" className="text-[11px] text-[var(--sd-text-subtle)] w-9">
+                  {dislikePercent}%
+                </span>
+              </>
+            ) : (
+              <span
+                id="mNoRatings"
+                className="text-[11px] text-[var(--sd-text-subtle)]"
+                data-testid="no-ratings-label"
+              >
+                No ratings yet
+              </span>
+            )}
           </div>
 
           {/* Tags Row */}
@@ -643,7 +871,7 @@ export function WatchPage() {
                     aria-label={r.label}
                   >
                     <span>{r.symbol}</span>
-                    {count > 0 && <span className="text-[11px]">{count}</span>}
+                    {count > 0 && <span className="text-[11px] tabular-nums">{count}</span>}
                   </Button>
                 );
               })}
@@ -691,7 +919,7 @@ export function WatchPage() {
                     className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--sd-radius-sm)] bg-[var(--sd-surface-muted)] hover:bg-[var(--sd-surface-hover)] border border-[var(--sd-border)] text-left cursor-pointer transition-colors"
                   >
                     <span className="text-xs text-[var(--sd-text)] truncate">{ch.title}</span>
-                    <span className="text-[11px] text-[var(--sd-accent)] shrink-0">
+                    <span className="text-[11px] text-[var(--sd-accent)] shrink-0 tabular-nums">
                       {formatDuration(ch.startTime)}
                     </span>
                   </button>
@@ -729,7 +957,7 @@ export function WatchPage() {
                         onClick={() => seekTo(seg.start)}
                         className="w-full flex items-start gap-2.5 px-2 py-1 rounded-[var(--sd-radius-sm)] hover:bg-[var(--sd-surface-hover)] text-left cursor-pointer"
                       >
-                        <span className="text-[11px] text-[var(--sd-accent)] shrink-0 pt-0.5">
+                        <span className="text-[11px] text-[var(--sd-accent)] shrink-0 pt-0.5 tabular-nums">
                           {formatDuration(seg.start)}
                         </span>
                         <span className="text-xs text-[var(--sd-text-muted)]">{seg.text}</span>
@@ -815,7 +1043,7 @@ export function WatchPage() {
                             <button
                               type="button"
                               onClick={() => seekTo(c.timestampSec!)}
-                              className="text-[11px] text-[var(--sd-accent)] hover:underline cursor-pointer"
+                              className="text-[11px] text-[var(--sd-accent)] hover:underline cursor-pointer tabular-nums"
                             >
                               {formatDuration(c.timestampSec)}
                             </button>
@@ -843,10 +1071,13 @@ export function WatchPage() {
           {related.length === 0 ? (
             <EmptyState title="No related videos" />
           ) : (
-            <div id="related" className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+            <div
+              id="related"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 lg:max-h-[560px] lg:overflow-y-auto lg:pr-1"
+            >
               {related.map((item) => {
                 const relPaid = Boolean(item.paid || (typeof item.price === 'number' && item.price > 0));
-                const relUnlocked = unlockedIds.has(item.playbackId);
+                const relUnlocked = Boolean(item.unlocked);
                 const relDur =
                   item.durationLabel ||
                   (typeof item.durationSec === 'number' && item.durationSec > 0
@@ -861,7 +1092,7 @@ export function WatchPage() {
                     data-rel={item.playbackId}
                     className="w-full flex gap-2 text-left group/rel p-1 rounded-[var(--sd-radius-md)] hover:bg-[var(--sd-surface)] transition-colors"
                   >
-                    <div className="relative w-[104px] shrink-0 aspect-video rounded-[var(--sd-radius-md)] overflow-hidden bg-[var(--sd-surface)] border border-[var(--sd-border)]">
+                    <div className="relative w-[112px] sm:w-[104px] shrink-0 aspect-video rounded-[var(--sd-radius-md)] overflow-hidden bg-[var(--sd-surface)] border border-[var(--sd-border)]">
                       {item.thumbnailUrl ? (
                         <img
                           src={item.thumbnailUrl}
@@ -876,12 +1107,12 @@ export function WatchPage() {
                         </div>
                       )}
                       {relDur && (
-                        <span className="absolute bottom-0.5 right-0.5 px-1 rounded-[var(--sd-radius-sm)] bg-black/85 text-white text-[9px] font-semibold">
+                        <span className="absolute bottom-0.5 right-0.5 px-1 rounded-[var(--sd-radius-sm)] bg-black/85 text-white text-[9px] font-semibold tabular-nums">
                           {relDur}
                         </span>
                       )}
                       {relPaid && !relUnlocked && (
-                        <span className="absolute top-0.5 right-0.5 px-1 rounded-[var(--sd-radius-sm)] bg-[var(--sd-warning)] text-[#0f0f0f] text-[8px] font-semibold">
+                        <span className="absolute top-0.5 right-0.5 px-1 rounded-[var(--sd-radius-sm)] bg-[var(--sd-warning)] text-[#0f0f0f] text-[8px] font-semibold tabular-nums">
                           {formatPrice(item.price)}
                         </span>
                       )}
@@ -899,7 +1130,7 @@ export function WatchPage() {
                       <p className="text-[10px] text-[var(--sd-text-muted)] mt-1 truncate">
                         {item.channelName || 'StreamDock'}
                       </p>
-                      <p className="text-[10px] text-[var(--sd-text-subtle)] truncate">
+                      <p className="text-[10px] text-[var(--sd-text-subtle)] truncate tabular-nums">
                         {formatViews(item.views)}
                         {relTime ? ` • ${relTime}` : ''}
                       </p>

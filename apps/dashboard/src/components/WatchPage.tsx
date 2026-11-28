@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import type { ReactionEmoji } from '@hovod/db/constants';
 import { api } from '../lib/api.js';
 import type { PlaybackData, Transcript, Chapter, Comment } from '../lib/types.js';
 import { Player } from './Player.js';
@@ -15,6 +16,27 @@ import type { UserIdentity } from './IdentityModal.js';
 import { applyAccentColor } from '../lib/settings-context.js';
 import DOMPurify from 'dompurify';
 import { useT, LOCALES } from '../lib/i18n/index.js';
+
+const REACTION_SESSION_KEY = 'streamdock_reaction_session';
+
+function getReactionSessionId(): string {
+  try {
+    const existing = window.localStorage.getItem(REACTION_SESSION_KEY);
+    if (existing && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated = `dash_${Math.random().toString(36).slice(2, 14)}${Date.now().toString(36)}`;
+    window.localStorage.setItem(REACTION_SESSION_KEY, generated);
+    return generated;
+  } catch {
+    return `dash_mem_${Math.random().toString(36).slice(2, 14)}`;
+  }
+}
+
+interface ReactionsPayload {
+  counts: Record<string, number>;
+  userReactions: string[];
+}
 
 /* ─── Meta tags ───────────────────────────────────────────── */
 
@@ -64,10 +86,15 @@ export function WatchPage() {
   const [accentColor, setAccentColor] = useState('#6366f1');
   const [vttVersion, setVttVersion] = useState(0);
   const [comments, setComments] = useState<Comment[]>([]);
+  const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
+  const [userReactions, setUserReactions] = useState<string[]>([]);
+  const [reactingKey, setReactingKey] = useState<string | null>(null);
+  const [reactionError, setReactionError] = useState('');
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const reactionSessionId = useMemo(getReactionSessionId, []);
 
   // Identity management
   const [identity, setIdentity] = useState<UserIdentity | null>(getSavedIdentity);
@@ -98,18 +125,6 @@ export function WatchPage() {
     setComments(loaded);
   }, []);
 
-  // Request identity — show modal, execute action after confirm
-  const requireIdentity = useCallback((action: (id: UserIdentity) => void) => {
-    const saved = getSavedIdentity();
-    if (saved) {
-      setIdentity(saved);
-      action(saved);
-    } else {
-      pendingActionRef.current = action;
-      setShowIdentityModal(true);
-    }
-  }, []);
-
   const handleIdentityConfirm = useCallback((id: UserIdentity) => {
     setIdentity(id);
     setShowIdentityModal(false);
@@ -128,33 +143,34 @@ export function WatchPage() {
     setIdentity(null);
   }, []);
 
-  // Handle emoji reaction — post as a comment
-  const handleReact = useCallback((emoji: string) => {
-    requireIdentity(async (id) => {
-      try {
-        const timestampSec = videoRef.current ? Math.floor(videoRef.current.currentTime) : undefined;
-        const newComment = await api<Comment>(`/v1/playback/${playbackId}/comments`, {
-          method: 'POST',
-          body: JSON.stringify({
-            authorName: id.name,
-            authorEmail: id.email,
-            body: emoji,
-            timestampSec,
-          }),
-        });
-        setComments((prev) => {
-          const updated = [newComment, ...prev];
-          return updated;
-        });
-      } catch {
-        // silently fail
-      }
-    });
-  }, [playbackId, requireIdentity]);
+  // Toggle emoji reaction via real /reactions endpoint
+  const handleToggleReaction = useCallback(async (emoji: ReactionEmoji) => {
+    if (!playbackId || reactingKey) return;
+    setReactingKey(emoji);
+    setReactionError('');
+    try {
+      const res = await api<ReactionsPayload>(`/v1/playback/${encodeURIComponent(playbackId)}/reactions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          emoji,
+          sessionId: reactionSessionId,
+        }),
+      });
+      setReactionCounts(res.counts ?? {});
+      setUserReactions(res.userReactions ?? []);
+    } catch (err) {
+      setReactionError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+    } finally {
+      setReactingKey(null);
+    }
+  }, [playbackId, reactingKey, reactionSessionId, t.common.somethingWentWrong]);
 
   useDocumentMeta(data?.title);
 
   useEffect(() => {
+    setReactionCounts({});
+    setUserReactions([]);
+    setReactionError('');
     api<PlaybackData>(`/v1/playback/${playbackId}`)
       .then((d) => {
         setData(d);
@@ -171,12 +187,22 @@ export function WatchPage() {
         if (d.ai?.chaptersUrl) {
           fetch(d.ai.chaptersUrl).then(r => r.json()).then(c => setChapters(c.chapters || [])).catch(() => {});
         }
+        api<ReactionsPayload>(
+          `/v1/playback/${encodeURIComponent(playbackId)}/reactions?sessionId=${encodeURIComponent(reactionSessionId)}`,
+        )
+          .then((rx) => {
+            setReactionCounts(rx.counts ?? {});
+            setUserReactions(rx.userReactions ?? []);
+          })
+          .catch((err) => {
+            setReactionError(err instanceof Error ? err.message : t.common.somethingWentWrong);
+          });
       })
       .catch(() => {
         setError('not_found');
         setDark(false);
       });
-  }, [playbackId]);
+  }, [playbackId, reactionSessionId, t.common.somethingWentWrong]);
 
   const seekTo = useCallback((time: number) => {
     if (videoRef.current) {
@@ -306,8 +332,15 @@ export function WatchPage() {
             </div>
 
             {/* Actions — below the player */}
-            <div className="mt-3 flex items-center justify-between">
-              {showComments && <ReactionBar onReact={handleReact} dark={isDark} accentColor={accentColor} />}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <ReactionBar
+                counts={reactionCounts}
+                userReactions={userReactions}
+                onToggle={handleToggleReaction}
+                pendingKey={reactingKey}
+                dark={isDark}
+                accentColor={accentColor}
+              />
               {allowDownload && (
                 <button
                   onClick={async () => {
@@ -331,6 +364,23 @@ export function WatchPage() {
                 </button>
               )}
             </div>
+
+            {reactionError && (
+              <div
+                role="alert"
+                data-testid="reaction-error-banner"
+                className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400"
+              >
+                <span>{reactionError}</span>
+                <button
+                  type="button"
+                  onClick={() => setReactionError('')}
+                  className="text-red-300 hover:text-red-200 font-medium cursor-pointer"
+                >
+                  {t.common.dismiss}
+                </button>
+              </div>
+            )}
 
             {/* Description (YouTube-style box) */}
             {data.description && (

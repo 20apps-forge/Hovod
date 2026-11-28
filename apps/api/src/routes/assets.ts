@@ -1,4 +1,4 @@
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -8,10 +8,10 @@ import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, jobs, renditions, aiJobs, ASSET_STATUS, ASSET_VISIBILITY, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
+import { assets, jobs, renditions, aiJobs, ASSET_STATUS, ASSET_VISIBILITY, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, AI_JOB_STATUS, AI_STEP_STATUS, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { s3Client, s3PublicClient, getPresignedUrl } from '../s3.js';
+import { s3Client, s3PublicClient, getPresignedUrl, isMockS3, publicAcl } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
 import { findAssetOrFail, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
 import { dispatchWebhook } from '../services/webhooks.js';
@@ -20,6 +20,7 @@ import { generateVttFromSegments } from '../services/vtt.js';
 import { getOrgEntitlement } from '../services/entitlements.js';
 import { assertCanStartEncoding } from '../services/usage.js';
 import { LIST_DEFAULT_LIMIT, parseAssetListQuery, metadataFilterConditions, hasAssetListFilters } from '../services/asset-list.js';
+import { MAX_VIDEO_PRICE_CENTS, MAX_VIDEO_TAG_LENGTH, MAX_VIDEO_TAGS, normalizeCurrency, normalizePriceCents, normalizeVideoTags } from '../services/monetization.js';
 
 const customMetadataSchema = z.record(
   z.string().min(1).max(METADATA_LIMITS.MAX_KEY_LENGTH),
@@ -34,6 +35,9 @@ const createAssetBody = z.object({
   visibility: z.enum([ASSET_VISIBILITY.PUBLIC, ASSET_VISIBILITY.UNLISTED, ASSET_VISIBILITY.PRIVATE]).optional(),
   category: z.string().trim().max(64).nullable().optional(),
   metadata: customMetadataSchema.optional(),
+  priceCents: z.number().int().min(0).max(MAX_VIDEO_PRICE_CENTS).optional(),
+  currency: z.string().trim().length(3).optional(),
+  tags: z.array(z.string().trim().min(1).max(MAX_VIDEO_TAG_LENGTH)).max(MAX_VIDEO_TAGS).optional(),
 });
 const importAssetBody = z.object({
   sourceUrl: z.string().url().max(2048).refine(
@@ -51,6 +55,9 @@ const LIST_COLUMNS = {
   status: assets.status,
   visibility: assets.visibility,
   category: assets.category,
+  priceCents: assets.priceCents,
+  currency: assets.currency,
+  tags: assets.tags,
   sourceType: assets.sourceType,
   sourceKey: assets.sourceKey,
   sourceUrl: assets.sourceUrl,
@@ -92,6 +99,9 @@ export async function assetRoutes(app: FastifyInstance) {
       sourceType: SOURCE_TYPE.UPLOAD,
       ...(body.visibility ? { visibility: body.visibility } : {}),
       ...(body.category !== undefined ? { category: body.category || null } : {}),
+      ...(body.priceCents !== undefined ? { priceCents: normalizePriceCents(body.priceCents) } : {}),
+      ...(body.currency !== undefined ? { currency: normalizeCurrency(body.currency) } : {}),
+      ...(body.tags !== undefined ? { tags: normalizeVideoTags(body.tags) } : {}),
       ...(body.metadata ? { customMetadata: body.metadata } : {}),
     });
 
@@ -371,6 +381,26 @@ export async function assetRoutes(app: FastifyInstance) {
       }
 
       const sourceKey = getSourceKey(asset.id);
+      if (!isMockS3()) {
+        try {
+          await s3Client.send(new PutObjectCommand({
+            Bucket: env.S3_BUCKET,
+            Key: sourceKey,
+            Body: createReadStream(filePath),
+            ContentType: 'video/mp4',
+          }));
+        } catch (err) {
+          await rm(uploadDir, { recursive: true, force: true }).catch(() => {});
+          const hint = 'Failed to store uploaded video in object storage — please retry';
+          await db.update(assets)
+            .set({ status: ASSET_STATUS.CREATED, sourceKey: null, errorMessage: hint })
+            .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)))
+            .catch(() => {});
+          request.log.warn({ err, assetId: asset.id }, 'direct upload S3 staging failed');
+          throw new AppError(502, hint);
+        }
+      }
+
       const updateResult = await db.update(assets)
         .set({ sourceKey, status: ASSET_STATUS.UPLOADED })
         .where(and(eq(assets.id, asset.id), eq(assets.status, ASSET_STATUS.CREATED)));
@@ -538,11 +568,14 @@ export async function assetRoutes(app: FastifyInstance) {
     description: z.string().max(10000).optional(),
     visibility: z.enum([ASSET_VISIBILITY.PUBLIC, ASSET_VISIBILITY.UNLISTED, ASSET_VISIBILITY.PRIVATE]).optional(),
     category: z.string().trim().max(64).nullable().optional(),
+    priceCents: z.number().int().min(0).max(MAX_VIDEO_PRICE_CENTS).optional(),
+    currency: z.string().trim().length(3).optional(),
+    tags: z.array(z.string().trim().min(1).max(MAX_VIDEO_TAG_LENGTH)).max(MAX_VIDEO_TAGS).nullable().optional(),
     publicSettings: publicSettingsSchema.optional(),
     metadata: customMetadataSchema.optional(),
   });
 
-  /* Update asset (title + description + visibility + category + public settings + metadata) */
+  /* Update asset (title + description + visibility + category + pricing + tags + public settings + metadata) */
   app.patch<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const body = updateAssetBody.parse(request.body);
     if (
@@ -550,6 +583,9 @@ export async function assetRoutes(app: FastifyInstance) {
       body.description === undefined &&
       body.visibility === undefined &&
       body.category === undefined &&
+      body.priceCents === undefined &&
+      body.currency === undefined &&
+      body.tags === undefined &&
       !body.publicSettings &&
       body.metadata === undefined
     ) {
@@ -561,6 +597,9 @@ export async function assetRoutes(app: FastifyInstance) {
     if (body.description !== undefined) updates.description = body.description || null;
     if (body.visibility !== undefined) updates.visibility = body.visibility;
     if (body.category !== undefined) updates.category = body.category || null;
+    if (body.priceCents !== undefined) updates.priceCents = normalizePriceCents(body.priceCents);
+    if (body.currency !== undefined) updates.currency = normalizeCurrency(body.currency);
+    if (body.tags !== undefined) updates.tags = body.tags === null ? null : normalizeVideoTags(body.tags);
     if (body.publicSettings) updates.publicSettings = body.publicSettings;
     if (body.metadata !== undefined) updates.customMetadata = body.metadata;
     await db.update(assets).set(updates).where(eq(assets.id, asset.id));
@@ -597,7 +636,7 @@ export async function assetRoutes(app: FastifyInstance) {
         Key: thumbnailKey,
         Body: buffer,
         ContentType: contentType,
-        ACL: 'public-read',
+        ...(publicAcl ? { ACL: publicAcl } : {}),
       }));
 
       // Remove the previous custom thumbnail to avoid orphaned objects
@@ -684,6 +723,61 @@ export async function assetRoutes(app: FastifyInstance) {
     }),
   });
 
+  async function syncManualAiJob(
+    assetId: string,
+    updates: {
+      transcriptPath?: string;
+      subtitlesPath?: string;
+      chaptersPath?: string;
+      language?: string;
+    },
+  ) {
+    const [latest] = await db
+      .select()
+      .from(aiJobs)
+      .where(eq(aiJobs.assetId, assetId))
+      .orderBy(desc(aiJobs.createdAt))
+      .limit(1);
+
+    if (latest) {
+      const nextFields: Record<string, unknown> = {};
+      if (latest.status === AI_JOB_STATUS.SKIPPED || latest.status === AI_JOB_STATUS.FAILED) {
+        nextFields.status = AI_JOB_STATUS.COMPLETED;
+        nextFields.errorMessage = null;
+      }
+      if (updates.transcriptPath !== undefined) {
+        nextFields.transcriptPath = updates.transcriptPath;
+        nextFields.transcriptionStatus = AI_STEP_STATUS.COMPLETED;
+      }
+      if (updates.subtitlesPath !== undefined) {
+        nextFields.subtitlesPath = updates.subtitlesPath;
+        nextFields.subtitlesStatus = AI_STEP_STATUS.COMPLETED;
+      }
+      if (updates.chaptersPath !== undefined) {
+        nextFields.chaptersPath = updates.chaptersPath;
+        nextFields.chaptersStatus = AI_STEP_STATUS.COMPLETED;
+      }
+      if (updates.language !== undefined) {
+        nextFields.language = updates.language;
+      }
+      await db.update(aiJobs).set(nextFields).where(eq(aiJobs.id, latest.id));
+      return;
+    }
+
+    await db.insert(aiJobs).values({
+      id: nanoid(ID_LENGTH.AI_JOB),
+      assetId,
+      status: AI_JOB_STATUS.COMPLETED,
+      transcriptionStatus: updates.transcriptPath ? AI_STEP_STATUS.COMPLETED : AI_STEP_STATUS.SKIPPED,
+      subtitlesStatus: updates.subtitlesPath ? AI_STEP_STATUS.COMPLETED : AI_STEP_STATUS.SKIPPED,
+      chaptersStatus: updates.chaptersPath ? AI_STEP_STATUS.COMPLETED : AI_STEP_STATUS.SKIPPED,
+      transcriptPath: updates.transcriptPath ?? null,
+      subtitlesPath: updates.subtitlesPath ?? null,
+      chaptersPath: updates.chaptersPath ?? null,
+      language: updates.language ?? null,
+    });
+  }
+
   /* Update transcript + regenerate subtitles */
   app.patch<{ Params: { id: string }; Body: z.infer<typeof updateTranscriptBody> }>('/v1/assets/:id/transcript', {
     bodyLimit: TEXT_TRACK_BODY_LIMIT,
@@ -691,25 +785,33 @@ export async function assetRoutes(app: FastifyInstance) {
     const { transcript } = updateTranscriptBody.parse(request.body);
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const transcriptPath = `${prefix}/${S3_PATHS.AI_TRANSCRIPT}`;
+    const subtitlesPath = `${prefix}/${S3_PATHS.AI_SUBTITLES}`;
 
     // Upload updated transcript.json
     await s3Client.send(new PutObjectCommand({
       Bucket: env.S3_BUCKET,
-      Key: `${prefix}/${S3_PATHS.AI_TRANSCRIPT}`,
+      Key: transcriptPath,
       Body: JSON.stringify(transcript, null, 2),
       ContentType: 'application/json',
-      ACL: 'public-read',
+      ...(publicAcl ? { ACL: publicAcl } : {}),
     }));
 
     // Regenerate and upload subtitles.vtt
     const vtt = generateVttFromSegments(transcript.segments);
     await s3Client.send(new PutObjectCommand({
       Bucket: env.S3_BUCKET,
-      Key: `${prefix}/${S3_PATHS.AI_SUBTITLES}`,
+      Key: subtitlesPath,
       Body: vtt,
       ContentType: 'text/vtt',
-      ACL: 'public-read',
+      ...(publicAcl ? { ACL: publicAcl } : {}),
     }));
+
+    await syncManualAiJob(asset.id, {
+      transcriptPath,
+      subtitlesPath,
+      language: transcript.language,
+    });
 
     return { data: { id: asset.id, updated: ['transcript', 'subtitles'] } };
   });
@@ -729,14 +831,17 @@ export async function assetRoutes(app: FastifyInstance) {
     const { chapters } = updateChaptersBody.parse(request.body);
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     const prefix = `${S3_PATHS.PLAYBACK_PREFIX}/${asset.id}`;
+    const chaptersPath = `${prefix}/${S3_PATHS.AI_CHAPTERS}`;
 
     await s3Client.send(new PutObjectCommand({
       Bucket: env.S3_BUCKET,
-      Key: `${prefix}/${S3_PATHS.AI_CHAPTERS}`,
+      Key: chaptersPath,
       Body: JSON.stringify({ chapters }, null, 2),
       ContentType: 'application/json',
-      ACL: 'public-read',
+      ...(publicAcl ? { ACL: publicAcl } : {}),
     }));
+
+    await syncManualAiJob(asset.id, { chaptersPath });
 
     return { data: { id: asset.id, updated: ['chapters'] } };
   });

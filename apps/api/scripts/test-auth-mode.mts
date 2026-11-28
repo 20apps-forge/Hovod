@@ -15,6 +15,10 @@ import {
   shouldUseSecureCookie,
 } from '../src/services/auth-session.js';
 import { parseApiEnv } from '../src/env.js';
+import {
+  buildAdminPortalUrl,
+  canAccessAdminStudio,
+} from '../../user/src/lib/auth.js';
 
 const VALID_SECRET = 'a'.repeat(32);
 
@@ -25,6 +29,7 @@ const VALID_PROD_INFRA = {
   REDIS_URL: 'redis://redis.internal:6379',
   S3_ENDPOINT: 'https://s3.internal:9000',
   S3_BUCKET: 'hovod-prod',
+  S3_PUBLIC_BASE_URL: 'https://cdn.hovod.example',
   S3_ACCESS_KEY_ID: 'prod-access-key',
   S3_SECRET_ACCESS_KEY: 'prod-secret-key',
 };
@@ -82,10 +87,22 @@ test('parseApiEnv enforces strict secret and real infrastructure in production m
     );
   }
 
+  assert.throws(
+    () => parseApiEnv({ ...VALID_PROD_INFRA, S3_PUBLIC_BASE_URL: undefined }),
+    /S3_PUBLIC_BASE_URL/,
+  );
+  assert.throws(
+    () => parseApiEnv({ ...VALID_PROD_INFRA, S3_PUBLIC_BASE_URL: '/local-storage' }),
+    /S3_PUBLIC_BASE_URL/,
+  );
+
   const prodEnv = parseApiEnv(VALID_PROD_INFRA);
   assert.equal(prodEnv.NODE_ENV, 'production');
   assert.equal(prodEnv.JWT_SECRET, VALID_SECRET);
   assert.equal(prodEnv.DATABASE_URL, VALID_PROD_INFRA.DATABASE_URL);
+  assert.equal(prodEnv.UPLOAD_DIR, '/data/uploads');
+  assert.equal(prodEnv.S3_PUBLIC_ACL, true);
+  assert.equal(parseApiEnv({ ...VALID_PROD_INFRA, S3_PUBLIC_ACL: 'false' }).S3_PUBLIC_ACL, false);
 });
 
 test('parseApiEnv generates an ephemeral secret in dev/demo mode when JWT_SECRET is omitted', () => {
@@ -106,16 +123,20 @@ test('session cookie parsing and formatting preserve HttpOnly/SameSite attribute
   const token = 'header.payload.signature+1/2=';
   const secureCookie = buildSessionCookie(token, { secure: true, maxAgeSec: 3600 });
   assert.ok(secureCookie.includes(`${SESSION_COOKIE_NAME}=`));
+  assert.ok(secureCookie.includes('Path=/v1;'));
+  assert.ok(!secureCookie.includes('Path=/v1/auth'));
   assert.ok(secureCookie.includes('HttpOnly'));
   assert.ok(secureCookie.includes('Secure; SameSite=None; Partitioned'));
   assert.ok(secureCookie.includes('Max-Age=3600'));
 
   const insecureCookie = buildSessionCookie(token, { secure: false });
+  assert.ok(insecureCookie.includes('Path=/v1;'));
   assert.ok(insecureCookie.includes('HttpOnly; SameSite=Lax'));
   assert.ok(!insecureCookie.includes('Secure'));
 
   const clearCookie = buildClearSessionCookie({ secure: true });
   assert.ok(clearCookie.includes(`${SESSION_COOKIE_NAME}=;`));
+  assert.ok(clearCookie.includes('Path=/v1;'));
   assert.ok(clearCookie.includes('Max-Age=0'));
 
   const parsed = readSessionCookie(
@@ -190,4 +211,24 @@ test('isTrustedCookieRequest enforces trusted Origin or dashboard CSRF header', 
     }),
     false,
   );
+});
+
+test('canAccessAdminStudio and buildAdminPortalUrl enforce role gating and safe ADMIN_URL resolution', () => {
+  assert.equal(canAccessAdminStudio('owner'), true);
+  assert.equal(canAccessAdminStudio('admin'), true);
+  assert.equal(canAccessAdminStudio('OWNER'), true);
+  assert.equal(canAccessAdminStudio('member'), false);
+  assert.equal(canAccessAdminStudio(null), false);
+  assert.equal(canAccessAdminStudio(undefined), false);
+
+  assert.equal(buildAdminPortalUrl('/admin', '/'), '/admin/');
+  assert.equal(buildAdminPortalUrl('/admin', '/login'), '/admin/login');
+  assert.equal(buildAdminPortalUrl('/admin', '/videos/new'), '/admin/videos/new');
+  assert.equal(buildAdminPortalUrl('https://admin.stream.test/', '/'), 'https://admin.stream.test/');
+  assert.equal(buildAdminPortalUrl('https://admin.stream.test', '/login'), 'https://admin.stream.test/login');
+  assert.equal(buildAdminPortalUrl('https://admin.stream.test', '/videos/new'), 'https://admin.stream.test/videos/new');
+
+  // Blocks unsafe URI schemes cleanly
+  assert.equal(buildAdminPortalUrl('javascript:alert(1)', '/'), '/admin/');
+  assert.equal(buildAdminPortalUrl('data:text/html,hi', '/login'), '/admin/login');
 });

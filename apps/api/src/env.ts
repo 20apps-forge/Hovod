@@ -37,6 +37,7 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string().default(''),
   S3_SECRET_ACCESS_KEY: z.string().default(''),
   S3_FORCE_PATH_STYLE: z.string().default('true').transform((v) => v === 'true'),
+  S3_PUBLIC_ACL: z.string().default('true').transform((v) => v === 'true'),
   S3_PUBLIC_BASE_URL: z.string().default('/local-storage'),
   /** Public base URL of the public portal/API (embed links, watch links). */
   APP_URL: z.string().url().optional(),
@@ -48,7 +49,7 @@ const envSchema = z.object({
   /** CSP `frame-ancestors` for the embeddable pages (`/embed`, `/watch`). */
   EMBED_FRAME_ANCESTORS: z.string().default('*'),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
-  UPLOAD_DIR: z.string().default('/tmp/hovod/uploads'),
+  UPLOAD_DIR: z.string().default('/data/uploads'),
 
   /* ─── Auth (strictly required in production; ephemeral key in dev/demo) ─── */
   JWT_SECRET: z.string().optional(),
@@ -95,11 +96,14 @@ const envSchema = z.object({
   ANALYTICS_RETENTION_DAYS: z.coerce.number().int().min(1).default(400),
 
   /* ─── AI Processing (optional — mirrors worker env) ──── */
-  AI_ENABLED: z.string().default('false').transform((v) => v === 'true'),
+  AI_ENABLED: z.string().default('true').transform((v) => v === 'true'),
   WHISPER_API_URL: z.string().optional(),
   WHISPER_API_KEY: z.string().optional(),
+  WHISPER_MODEL: z.string().default('whisper-1'),
   LLM_PROVIDER: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
+  LLM_MODEL: z.string().optional(),
+  LLM_API_URL: z.string().optional(),
 }).superRefine((values, ctx) => {
   const isProd = values.NODE_ENV === 'production';
   const jwtSecret = values.JWT_SECRET?.trim() ?? '';
@@ -118,6 +122,14 @@ const envSchema = z.object({
         code: z.ZodIssueCode.custom,
         path: [missingProd[0]],
         message: `Production mode requires real backend infrastructure (${missingProd.join(', ')})`,
+      });
+    }
+    const s3PublicBase = values.S3_PUBLIC_BASE_URL.trim();
+    if (!s3PublicBase || s3PublicBase === '/local-storage') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['S3_PUBLIC_BASE_URL'],
+        message: 'Production mode requires S3_PUBLIC_BASE_URL pointing to a public CDN or bucket URL (cannot be /local-storage)',
       });
     }
   } else if (jwtSecret.length > 0 && jwtSecret.length < 32) {

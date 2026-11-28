@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  buildAdminPortalUrl,
   getUserInitials,
   usePortalAuth,
   type DemoAccountRole,
@@ -26,6 +27,9 @@ export function AuthModal() {
     authMode,
     demoAccounts,
     registrationEnabled,
+    adminUrl,
+    isDedicatedAdminDomain,
+    canAccessAdmin,
     modalOpen,
     closeAuthModal,
     loginWithPassword,
@@ -153,22 +157,32 @@ export function AuthModal() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <a
-              href="/admin/"
-              data-testid="open-admin-panel-link"
-              className="h-8 px-3 rounded-[var(--sd-radius-md)] bg-[var(--sd-accent)] hover:bg-[var(--sd-accent-hover)] text-white text-xs font-medium inline-flex items-center justify-center transition-colors"
+          {canAccessAdmin ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <a
+                href={buildAdminPortalUrl(adminUrl, '/')}
+                data-testid="open-admin-panel-link"
+                className="h-8 px-3 rounded-[var(--sd-radius-md)] bg-[var(--sd-accent)] hover:bg-[var(--sd-accent-hover)] text-white text-xs font-medium inline-flex items-center justify-center transition-colors"
+              >
+                Open Admin Studio
+              </a>
+              <a
+                href={buildAdminPortalUrl(adminUrl, '/videos/new')}
+                data-testid="open-admin-upload-link"
+                className="h-8 px-3 rounded-[var(--sd-radius-md)] bg-[var(--sd-surface-muted)] hover:bg-[var(--sd-surface-hover)] border border-[var(--sd-border)] text-[var(--sd-text)] text-xs font-medium inline-flex items-center justify-center transition-colors"
+              >
+                Upload Video
+              </a>
+            </div>
+          ) : (
+            <div
+              role="note"
+              data-testid="viewer-role-notice"
+              className="px-3 py-2 rounded-[var(--sd-radius-md)] bg-[var(--sd-surface-muted)] border border-[var(--sd-border)] text-xs text-[var(--sd-text-muted)]"
             >
-              Open Admin Studio
-            </a>
-            <a
-              href="/admin/videos/new"
-              data-testid="open-admin-upload-link"
-              className="h-8 px-3 rounded-[var(--sd-radius-md)] bg-[var(--sd-surface-muted)] hover:bg-[var(--sd-surface-hover)] border border-[var(--sd-border)] text-[var(--sd-text)] text-xs font-medium inline-flex items-center justify-center transition-colors"
-            >
-              Upload Video
-            </a>
-          </div>
+              Signed in as a viewer account. Browse videos, comment, and manage your library.
+            </div>
+          )}
 
           <Divider />
 
@@ -349,10 +363,11 @@ export function AuthModal() {
         <div className="pt-2 border-t border-[var(--sd-border)] flex items-center justify-between text-[11px] text-[var(--sd-text-muted)]">
           <span>Admin Dashboard</span>
           <a
-            href="/admin/login"
+            href={buildAdminPortalUrl(adminUrl, '/login')}
+            data-testid="open-admin-login-link"
             className="text-[var(--sd-accent)] hover:underline font-medium"
           >
-            Open /admin/login →
+            {isDedicatedAdminDomain ? 'Open Admin Studio →' : 'Open /admin/login →'}
           </a>
         </div>
       </div>

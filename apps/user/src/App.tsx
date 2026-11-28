@@ -9,7 +9,7 @@ import {
 } from 'react-router-dom';
 import { ThemeProvider, useTheme } from './lib/theme.js';
 import { ToastProvider, useToast } from './lib/toast.js';
-import { PortalAuthProvider, usePortalAuth } from './lib/auth.js';
+import { buildAdminPortalUrl, PortalAuthProvider, usePortalAuth } from './lib/auth.js';
 import { buildSearchUrl, routeTitleForPath } from './lib/router.js';
 import { useOnlineStatus } from './lib/pwa.js';
 import { OfflineIndicator, PWAInstallButton } from './components/PwaControls.js';
@@ -31,6 +31,7 @@ import {
 import { BrowsePage } from './pages/BrowsePage.js';
 import { LibraryPage } from './pages/LibraryPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
+import { InfoPage } from './pages/InfoPage.js';
 import { NotFoundPage } from './pages/NotFoundPage.js';
 
 const WatchPage = lazy(() => import('./pages/WatchPage.js').then((m) => ({ default: m.WatchPage })));
@@ -41,7 +42,7 @@ function PortalShell() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
-  const { user, openAuthModal } = usePortalAuth();
+  const { user, adminUrl, canAccessAdmin, openAuthModal } = usePortalAuth();
   const isOnline = useOnlineStatus();
 
   const urlQuery = searchParams.get('q') ?? '';
@@ -143,16 +144,16 @@ function PortalShell() {
       },
       {
         id: 'subscriptions',
-        label: 'Subscriptions',
+        label: 'Featured',
         href: '/c/Featured',
-        active: location.pathname === '/c/Featured',
+        active: location.pathname.toLowerCase() === '/c/featured',
         icon: <StarIcon />,
       },
       {
         id: 'premium',
         label: 'Premium',
         href: '/c/Paid',
-        active: location.pathname === '/c/Paid',
+        active: location.pathname.toLowerCase() === '/c/paid',
         accent: 'amber',
         sectionBreakBefore: true,
         icon: (
@@ -165,7 +166,10 @@ function PortalShell() {
         id: 'library',
         label: 'Library',
         href: '/history',
-        active: false,
+        active:
+          location.pathname === '/history' ||
+          location.pathname === '/watch-later' ||
+          location.pathname === '/liked',
         icon: <BookmarkIcon />,
       },
       {
@@ -203,12 +207,12 @@ function PortalShell() {
 
   const footerLinks: FooterLink[] = useMemo(
     () => [
-      { label: 'About', href: '/settings' },
+      { label: 'About', href: '/about' },
       { label: 'Premium', href: '/c/Paid' },
-      { label: 'Press', href: '/c/Featured' },
-      { label: 'Terms', href: '/settings' },
-      { label: 'Privacy', href: '/settings' },
-      { label: 'Contact', href: '/settings' },
+      { label: 'Press', href: '/press' },
+      { label: 'Terms', href: '/terms' },
+      { label: 'Privacy', href: '/privacy' },
+      { label: 'Contact', href: '/contact' },
     ],
     [],
   );
@@ -249,12 +253,16 @@ function PortalShell() {
   };
 
   const handleUploadClick = () => {
-    if (user) {
-      window.location.assign('/admin/videos/new');
+    if (!user) {
+      showToast('Sign in with an admin account to upload videos', 'info');
+      openAuthModal();
       return;
     }
-    showToast('Sign in to upload or manage videos', 'info');
-    openAuthModal();
+    if (!canAccessAdmin) {
+      showToast('Studio uploads require an owner or admin account', 'error');
+      return;
+    }
+    window.location.assign(buildAdminPortalUrl(adminUrl, '/videos/new'));
   };
 
   return (
@@ -291,6 +299,11 @@ function PortalShell() {
         <Route path="/watch-later" element={<LibraryPage kind="watch-later" />} />
         <Route path="/liked" element={<LibraryPage kind="liked" />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/about" element={<InfoPage section="about" />} />
+        <Route path="/press" element={<InfoPage section="press" />} />
+        <Route path="/terms" element={<InfoPage section="terms" />} />
+        <Route path="/privacy" element={<InfoPage section="privacy" />} />
+        <Route path="/contact" element={<InfoPage section="contact" />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
       <AuthModal />

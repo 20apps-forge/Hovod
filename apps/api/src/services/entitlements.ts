@@ -158,8 +158,8 @@ export async function getOrgEntitlement(orgId: string): Promise<Entitlement> {
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/** Path prefixes that never need an active subscription (auth, billing recovery, invitations). */
-const EXEMPT_PREFIXES = ['/v1/auth/', '/v1/billing/', '/v1/invitations/'];
+/** Path prefixes that never need an active subscription (auth, billing recovery, invitations, personal viewer library). */
+const EXEMPT_PREFIXES = ['/v1/auth/', '/v1/billing/', '/v1/invitations/', '/v1/me/'];
 
 function pathOf(url: string): string {
   const q = url.indexOf('?');

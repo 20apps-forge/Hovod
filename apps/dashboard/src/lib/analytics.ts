@@ -16,7 +16,9 @@
  *  - Events carry `owner: true` when the viewer can edit the asset; the server drops them.
  */
 
-const API = (import.meta.env.VITE_API_BASE_URL as string) || '';
+import { resolveApiBase } from './auth.js';
+
+const API = resolveApiBase();
 const HEARTBEAT_INTERVAL = 10_000;
 const BATCH_FLUSH_INTERVAL = 15_000;
 const BATCH_MAX_SIZE = 20;

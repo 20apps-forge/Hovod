@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCategoryUrl,
+  buildPageWindow,
   buildSearchUrl,
   buildWatchUrl,
   decodeCategoryParam,
+  encodePageOffsetCursor,
   parseBrowseParams,
   routeTitleForPath,
 } from '../src/lib/router.js';
@@ -48,6 +50,13 @@ test('router builders generate clean reload-safe URLs', () => {
   assert.equal(buildSearchUrl({}), '/search');
   assert.equal(buildSearchUrl({ q: 'hls', sort: 'popular', quality: '4k' }), '/search?q=hls&sort=popular&quality=4k');
   assert.equal(buildWatchUrl('vid_123'), '/watch/vid_123');
+
+  const cursor24 = encodePageOffsetCursor(24);
+  assert.equal(JSON.parse(Buffer.from(cursor24, 'base64url').toString('utf8')).o, 24);
+  assert.deepEqual(buildPageWindow(1, 3), [1, 2, 3]);
+  assert.deepEqual(buildPageWindow(1, 20), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(buildPageWindow(10, 20), [7, 8, 9, 10, 11, 12, 13]);
+  assert.deepEqual(buildPageWindow(20, 20), [14, 15, 16, 17, 18, 19, 20]);
 });
 
 test('parseBrowseParams validates query params and applies defaults cleanly', () => {
@@ -68,6 +77,11 @@ test('parseBrowseParams validates query params and applies defaults cleanly', ()
   assert.equal(decodeCategoryParam('Tech%20%26%20AI'), 'Tech & AI');
   assert.equal(decodeCategoryParam('%E0%A4%A'), '%E0%A4%A');
   assert.equal(routeTitleForPath('/trending'), 'Trending — StreamDock');
+  assert.equal(routeTitleForPath('/about'), 'About — StreamDock');
+  assert.equal(routeTitleForPath('/terms'), 'Terms of Service — StreamDock');
+  assert.equal(routeTitleForPath('/privacy'), 'Privacy Policy — StreamDock');
+  assert.equal(routeTitleForPath('/contact'), 'Contact — StreamDock');
+  assert.equal(routeTitleForPath('/press'), 'Press — StreamDock');
   assert.equal(routeTitleForPath('/search', '?q=stream'), 'stream — Search — StreamDock');
   assert.equal(routeTitleForPath('/unknown-route'), 'Not Found — StreamDock');
 });

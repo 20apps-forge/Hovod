@@ -101,7 +101,7 @@ export async function processAi(opts: AiProcessOptions): Promise<boolean> {
         subtitlesPath: `${s3Prefix}/${S3_PATHS.AI_SUBTITLES}`,
       }).where(eq(aiJobs.id, aiJobId));
     } else {
-      await db.update(aiJobs).set({ subtitlesStatus: AI_STEP_STATUS.SKIPPED }).where(eq(aiJobs.id, aiJobId));
+      await db.update(aiJobs).set({ subtitlesStatus: AI_STEP_STATUS.SKIPPED, subtitlesPath: null }).where(eq(aiJobs.id, aiJobId));
     }
 
     /* Step 4: Generate chapters (if LLM configured and not disabled) */

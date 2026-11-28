@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  canonicalCategoryLabel,
+  normalizeCategorySlug,
+  slugifyCategoryName,
+} from '@hovod/db';
 import { decodeCursor, encodeCursor, type AssetCursor } from './asset.js';
 
 export const PUBLIC_DEFAULT_LIMIT = 24;
@@ -52,12 +57,10 @@ export function qualityToMinHeight(quality: PublicQualityFilter): number | null 
 }
 
 export function slugifyCategory(value: string): string {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  return slugifyCategoryName(value);
 }
+
+export { canonicalCategoryLabel, normalizeCategorySlug };
 
 export function matchesDurationBucket(durationSec: number | null, filter: PublicDurationFilter): boolean {
   if (filter === 'all') return true;
@@ -116,7 +119,7 @@ export function scoreRelatedCandidate(
 ): number {
   let score = 0;
   if (target.category && candidate.category) {
-    if (slugifyCategory(target.category) === slugifyCategory(candidate.category)) {
+    if (normalizeCategorySlug(target.category) === normalizeCategorySlug(candidate.category)) {
       score += 100;
     }
   }

@@ -27,6 +27,9 @@ const ALL_TABLES: Table[] = [
   schema.settings,
   schema.comments,
   schema.reactions,
+  schema.videoVotes,
+  schema.viewerLibraryItems,
+  schema.videoPurchases,
   schema.users,
   schema.organizations,
   schema.orgMembers,
@@ -538,6 +541,41 @@ export function createMockDb() {
         contexts = contexts.filter((ctx) => evaluateWhere(whereExpr, ctx));
       }
 
+      const buildOrderSpecs = () =>
+        orderExprs.map((expr) => {
+          if (is(expr, SQL)) {
+            const { sql: s } = dialect.sqlToQuery(expr);
+            const m = s.match(/`([^`]+)`\.`([^`]+)`(?:\s+(asc|desc))?/i);
+            if (m) return { table: m[1], col: m[2], desc: (m[3] || '').toLowerCase() === 'desc' };
+            return { table: undefined, col: s, desc: /\bdesc\b/i.test(s) };
+          }
+          const col = expr as Column;
+          return { table: getTableName(col.table), col: col.name, desc: false };
+        });
+
+      const resolveGroupedOrderValue = (
+        row: Row,
+        ctx: RowContext,
+        spec: { table: string | undefined; col: string; desc: boolean },
+      ): unknown => {
+        if (spec.table) {
+          const meta = tableMetaByName.get(spec.table);
+          const camel = meta?.dbToCamel.get(spec.col) ?? spec.col;
+          if (camel in row) return row[camel];
+          return resolveIdent(ctx, spec.table, spec.col);
+        }
+        const cleaned = spec.col.replace(/\b(asc|desc)\b/gi, '').replace(/`/g, '').trim();
+        if (cleaned in row) return row[cleaned];
+        if (/COUNT\(\*\)/i.test(spec.col) && projection) {
+          for (const [key, sel] of Object.entries(projection)) {
+            if (is(sel, SQL) && /COUNT\(\*\)/i.test(dialect.sqlToQuery(sel).sql)) {
+              return row[key];
+            }
+          }
+        }
+        return resolveIdent(ctx, spec.table, cleaned);
+      };
+
       if (groupCols.length > 0) {
         const groups = new Map<string, RowContext[]>();
         for (const ctx of contexts) {
@@ -549,11 +587,30 @@ export function createMockDb() {
           }
           arr.push(ctx);
         }
-        const results: Row[] = [];
-        for (const grp of groups.values()) {
-          results.push(projectRow(projection, grp[0], mainMeta, grp));
+        let grouped = [...groups.values()].map((grp) => ({
+          ctx: grp[0],
+          row: projectRow(projection, grp[0], mainMeta, grp),
+        }));
+
+        if (orderExprs.length > 0) {
+          const specs = buildOrderSpecs();
+          grouped.sort((a, b) => {
+            for (const spec of specs) {
+              const va = cmpVal(resolveGroupedOrderValue(a.row, a.ctx, spec));
+              const vb = cmpVal(resolveGroupedOrderValue(b.row, b.ctx, spec));
+              if (va === vb) continue;
+              if (va === null) return spec.desc ? 1 : -1;
+              if (vb === null) return spec.desc ? -1 : 1;
+              const cmp = va < vb ? -1 : 1;
+              return spec.desc ? -cmp : cmp;
+            }
+            return 0;
+          });
         }
-        return results;
+
+        if (offsetVal > 0) grouped = grouped.slice(offsetVal);
+        if (limitVal !== undefined) grouped = grouped.slice(0, limitVal);
+        return grouped.map((entry) => entry.row);
       }
 
       if (hasAggregateProjection(projection)) {
@@ -564,16 +621,7 @@ export function createMockDb() {
       }
 
       if (orderExprs.length > 0) {
-        const specs = orderExprs.map((expr) => {
-          if (is(expr, SQL)) {
-            const { sql: s } = dialect.sqlToQuery(expr);
-            const m = s.match(/`([^`]+)`\.`([^`]+)`(?:\s+(asc|desc))?/i);
-            if (m) return { table: m[1], col: m[2], desc: (m[3] || '').toLowerCase() === 'desc' };
-            return { table: undefined, col: s, desc: /\bdesc\b/i.test(s) };
-          }
-          const col = expr as Column;
-          return { table: getTableName(col.table), col: col.name, desc: false };
-        });
+        const specs = buildOrderSpecs();
 
         contexts.sort((a, b) => {
           for (const spec of specs) {
@@ -635,7 +683,7 @@ export function createMockDb() {
     if (deletedRows.length === 0) return;
     const ids = new Set(deletedRows.map((r) => String(r.id)));
     if (tableName === 'assets') {
-      for (const child of ['renditions', 'jobs', 'ai_jobs', 'playback_sessions', 'comments', 'reactions']) {
+      for (const child of ['renditions', 'jobs', 'ai_jobs', 'playback_sessions', 'comments', 'reactions', 'video_votes', 'viewer_library_items', 'video_purchases']) {
         store.set(child, getRows(child).filter((r) => !ids.has(String(r.assetId))));
       }
     } else if (tableName === 'organizations') {
@@ -643,7 +691,7 @@ export function createMockDb() {
         store.set(child, getRows(child).filter((r) => !ids.has(String(r.orgId))));
       }
     } else if (tableName === 'users') {
-      for (const child of ['org_members', 'password_resets']) {
+      for (const child of ['org_members', 'password_resets', 'viewer_library_items', 'video_purchases']) {
         store.set(child, getRows(child).filter((r) => !ids.has(String(r.userId))));
       }
     }
@@ -1029,6 +1077,7 @@ export function createMockDb() {
         return [[{ cnt }], []];
       }
 
+      console.warn(`[mock-db] Unhandled mockPool.query SQL statement: ${normalized.slice(0, 160)}`);
       return [[], []];
     },
   };

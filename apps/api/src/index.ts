@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
@@ -38,6 +39,7 @@ import { commentRoutes } from './routes/comments.js';
 import { invitationRoutes } from './routes/invitations.js';
 import { billingRoutes } from './routes/billing.js';
 import { publicRoutes } from './routes/public.js';
+import { viewerRoutes } from './routes/viewer.js';
 import { initQueues, scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
@@ -189,6 +191,7 @@ app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
 app.register(publicRoutes);
+app.register(viewerRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
@@ -239,6 +242,17 @@ if (!isProduction) {
         return reply.send(obj.body);
       },
     );
+
+    if (isDemoAuth) {
+      const demoStreamPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dev-assets/demo-stream.webm');
+      scope.get('/demo-stream.webm', async (_request, reply) => {
+        if (!existsSync(demoStreamPath)) return reply.code(404).send({ error: 'Not found' });
+        const buf = await readFile(demoStreamPath);
+        reply.header('Content-Type', 'video/webm');
+        reply.header('Content-Length', buf.byteLength);
+        return reply.send(buf);
+      });
+    }
   });
 }
 
@@ -270,6 +284,13 @@ async function shutdown(signal: string) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => {
+  app.log.error({ reason }, 'Unhandled promise rejection');
+});
+process.on('uncaughtException', (err) => {
+  app.log.fatal({ err }, 'Uncaught exception');
+  void shutdown('uncaughtException');
+});
 
 /* ─── Start ──────────────────────────────────────────────── */
 

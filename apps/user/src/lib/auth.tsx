@@ -38,6 +38,8 @@ export interface PortalServerConfig {
   demoAccounts: PortalDemoAccount[];
   registrationEnabled: boolean;
   cloud: boolean;
+  adminUrl: string;
+  isDedicatedAdminDomain: boolean;
 }
 
 interface AuthResponsePayload {
@@ -56,6 +58,9 @@ interface PortalAuthContextValue {
   authMode: PortalAuthMode;
   demoAccounts: PortalDemoAccount[];
   registrationEnabled: boolean;
+  adminUrl: string;
+  isDedicatedAdminDomain: boolean;
+  canAccessAdmin: boolean;
   initializing: boolean;
   modalOpen: boolean;
   openAuthModal: () => void;
@@ -66,14 +71,60 @@ interface PortalAuthContextValue {
   logout: () => Promise<void>;
 }
 
-const API_BASE = ((import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL || '')
-  .trim()
-  .replace(/\/+$/, '');
+export function resolveApiBase(
+  configuredBase: string | undefined = (import.meta as { env?: { VITE_API_BASE_URL?: string } }).env
+    ?.VITE_API_BASE_URL,
+  currentLocation: { host: string } | undefined =
+    typeof window !== 'undefined' ? window.location : undefined,
+): string {
+  const configured = (configuredBase || '').trim().replace(/\/+$/, '');
+  if (!configured) return '';
+  if (currentLocation) {
+    try {
+      const target = new URL(configured);
+      const isLocalTarget =
+        target.hostname === 'localhost' ||
+        target.hostname === '127.0.0.1' ||
+        target.hostname === '0.0.0.0';
+      if (isLocalTarget && target.host !== currentLocation.host) {
+        return '';
+      }
+    } catch {
+      return '';
+    }
+  }
+  return configured;
+}
+
+const API_BASE = resolveApiBase();
 
 let memoryToken: string | null = null;
 
 export function getPortalMemoryToken(): string | null {
   return memoryToken;
+}
+
+export function canAccessAdminStudio(role: string | null | undefined): boolean {
+  const normalized = role?.trim().toLowerCase();
+  return normalized === 'owner' || normalized === 'admin';
+}
+
+export function buildAdminPortalUrl(adminBaseUrl: string | null | undefined, subpath = '/'): string {
+  const raw = (adminBaseUrl || '/admin').trim().replace(/\/+$/, '');
+  const cleanSubpath = subpath.startsWith('/') ? subpath : `/${subpath}`;
+
+  if (raw === '/admin') {
+    return cleanSubpath === '/' ? '/admin/' : `/admin${cleanSubpath}`;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return cleanSubpath === '/' ? `${raw}/` : `${raw}${cleanSubpath}`;
+    }
+  } catch {
+    /* ignore non-URL values and fall back safely to /admin */
+  }
+  return cleanSubpath === '/' ? '/admin/' : `/admin${cleanSubpath}`;
 }
 
 export function getUserInitials(nameOrEmail: string | null | undefined): string {
@@ -126,6 +177,8 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
   const [authMode, setAuthMode] = useState<PortalAuthMode>('production');
   const [demoAccounts, setDemoAccounts] = useState<PortalDemoAccount[]>([]);
   const [registrationEnabled, setRegistrationEnabled] = useState<boolean>(true);
+  const [adminUrl, setAdminUrl] = useState<string>('/admin');
+  const [isDedicatedAdminDomain, setIsDedicatedAdminDomain] = useState<boolean>(false);
   const [initializing, setInitializing] = useState<boolean>(true);
   const [modalOpen, setModalOpen] = useState<boolean>(false);
 
@@ -177,6 +230,8 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
             authMode?: PortalAuthMode;
             demoAccounts?: PortalDemoAccount[];
             registrationEnabled?: boolean;
+            adminUrl?: string;
+            isDedicatedAdminDomain?: boolean;
           }>('/v1/config'),
           authFetchJson<{
             authenticated: boolean;
@@ -195,6 +250,10 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
           setAuthMode(resolvedMode);
           setDemoAccounts(resolvedMode === 'demo' && Array.isArray(cfg.demoAccounts) ? cfg.demoAccounts : []);
           setRegistrationEnabled(cfg.registrationEnabled !== false);
+          if (typeof cfg.adminUrl === 'string' && cfg.adminUrl.trim()) {
+            setAdminUrl(cfg.adminUrl.trim());
+          }
+          setIsDedicatedAdminDomain(cfg.isDedicatedAdminDomain === true);
         }
 
         if (sessionResult.status === 'fulfilled' && sessionResult.value?.authenticated && sessionResult.value.token) {
@@ -274,6 +333,8 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
   const openAuthModal = useCallback(() => setModalOpen(true), []);
   const closeAuthModal = useCallback(() => setModalOpen(false), []);
 
+  const canAccessAdmin = useMemo(() => canAccessAdminStudio(role), [role]);
+
   const value = useMemo<PortalAuthContextValue>(
     () => ({
       user,
@@ -283,6 +344,9 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
       authMode,
       demoAccounts,
       registrationEnabled,
+      adminUrl,
+      isDedicatedAdminDomain,
+      canAccessAdmin,
       initializing,
       modalOpen,
       openAuthModal,
@@ -300,6 +364,9 @@ export function PortalAuthProvider({ children }: { children: ReactNode }) {
       authMode,
       demoAccounts,
       registrationEnabled,
+      adminUrl,
+      isDedicatedAdminDomain,
+      canAccessAdmin,
       initializing,
       modalOpen,
       openAuthModal,

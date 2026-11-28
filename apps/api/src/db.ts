@@ -81,13 +81,14 @@ export function isMockDb(): boolean {
  * `DATABASE_URL` is unset or unreachable.
  */
 export async function initDb(logger: MigrationLogger = console): Promise<void> {
+  const logInfo = logger.info ? logger.info.bind(logger) : logger.warn.bind(logger);
   if (!hasExternalDb || !realInstance) {
     if (isProduction) {
       throw new Error('Production mode requires a valid DATABASE_URL and real MySQL/MariaDB database');
     }
     usingMock = true;
     if (!mockInstance) mockInstance = createMockDb();
-    logger.warn('[Dev/Demo] DATABASE_URL not configured — using in-memory database (data resets on restart)');
+    logInfo('[Dev/Demo] DATABASE_URL not configured — using in-memory database (data resets on restart)');
     return;
   }
   let timer: NodeJS.Timeout | null = null;
@@ -106,7 +107,7 @@ export async function initDb(logger: MigrationLogger = console): Promise<void> {
     usingMock = true;
     if (!mockInstance) mockInstance = createMockDb();
     realInstance.pool.end().catch(() => {});
-    logger.warn(`[Dev/Demo] Database unreachable (${(err as Error).message}) — falling back to in-memory database`);
+    logInfo(`[Dev/Demo] Database unreachable (${(err as Error).message}) — falling back to in-memory database`);
   } finally {
     if (timer) clearTimeout(timer);
   }

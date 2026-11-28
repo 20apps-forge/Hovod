@@ -406,10 +406,13 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `PATCH /v1/assets/:id` — update
 
-`{ title?, description?, visibility?, category?, publicSettings?, metadata? }`.
+`{ title?, description?, visibility?, category?, priceCents?, currency?, tags?, publicSettings?, metadata? }`.
 
 - `visibility`: `'public'` (default, listed in the public catalog), `'unlisted'` (playable via direct link/embed, excluded from catalog listing), or `'private'` (organization members only).
 - `category`: optional category label (`≤ 64` chars, or `null` to clear).
+- `priceCents`: integer price in minor currency units (`0` = free, up to `999999`). Paid videos withhold `manifestUrl` and downloads until purchased or owned.
+- `currency`: 3-letter ISO currency code (defaults to `'usd'`).
+- `tags`: array of up to 12 short string tags.
 - `publicSettings`: toggles what the public pages expose:
 
 | Key | Default | Effect |
@@ -642,6 +645,31 @@ All four endpoints are public and resolve the asset from the playback id; they o
 ### `GET /v1/playback/:playbackId/reactions?sessionId=…`
 
 → `{ data: { counts: { fire: 12, heart: 3 }, userReactions: ["fire"] } }`
+
+### `POST /v1/playback/:playbackId/vote`
+
+`{ vote: "like" | "dislike" | null, sessionId? }` — records or clears a like/dislike vote in the database (using the signed-in user or viewer `sessionId`). Signed-in `like` votes also sync with `liked` in `/v1/me/library`. Returns `{ data: { rating, likesCount, dislikesCount, totalVotes, viewerVote } }`.
+
+### `POST /v1/playback/:playbackId/checkout`
+
+Authenticated (`Authorization: Bearer <jwt>` or session cookie). Starts a one-time Stripe Checkout session for a paid video (`{ checkoutUrl, unlocked }`), or grants local demo purchase entitlement when `AUTH_MODE=demo` without Stripe keys.
+
+### `POST /v1/playback/:playbackId/checkout/sync`
+
+Authenticated. `{ sessionId }` — verifies a completed Stripe Checkout session after redirect and unlocks the video (`{ unlocked, status }`).
+
+---
+
+## Viewer library & purchases
+
+Authenticated endpoints for signed-in users (`401` when unauthenticated).
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/v1/me/library` | `GET` | List synced entries for `?list=history\|watch-later\|liked&limit=50` |
+| `/v1/me/library` | `PUT` | `{ playbackId, listType, positionSec? }` — add or touch an entry in `history`, `watch-later`, or `liked` |
+| `/v1/me/library` | `DELETE` | `?list=history\|watch-later\|liked&playbackId?` — remove one video or clear the entire list |
+| `/v1/me/purchases` | `GET` | List paid one-time video purchases owned by the signed-in viewer |
 
 ---
 
