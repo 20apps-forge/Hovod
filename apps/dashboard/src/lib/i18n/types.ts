@@ -392,6 +392,15 @@ export interface Translations {
     titleLabel: string;
     description: string;
     descriptionPlaceholder: string;
+    visibilityLabel: string;
+    visibilityPublic: string;
+    visibilityPublicDesc: string;
+    visibilityUnlisted: string;
+    visibilityUnlistedDesc: string;
+    visibilityPrivate: string;
+    visibilityPrivateDesc: string;
+    categoryLabel: string;
+    categoryPlaceholder: string;
     publicPage: string;
     allowDownload: string;
     allowDownloadDesc: string;

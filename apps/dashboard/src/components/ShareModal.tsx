@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { AssetDetail } from '../lib/types.js';
 import { useSettings } from '../lib/settings-context.js';
+import { getPublicPortalOrigin } from '../lib/auth.js';
 import { CopyField } from './CopyField.js';
 import { useT } from '../lib/i18n/index.js';
 
@@ -75,7 +76,7 @@ export function ShareModal({ open, onClose, asset, manifest }: ShareModalProps) 
 
   const embedUrl = useMemo(() => {
     if (!asset.playbackId) return '';
-    return `${window.location.origin}/embed/${asset.playbackId}${previewQs}`;
+    return `${getPublicPortalOrigin()}/embed/${asset.playbackId}${previewQs}`;
   }, [asset.playbackId, previewQs]);
 
   const iframeCode = useMemo(() => {

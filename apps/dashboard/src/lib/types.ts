@@ -1,8 +1,12 @@
+export type AssetVisibility = 'public' | 'unlisted' | 'private';
+
 export interface Asset {
   id: string;
   title: string;
   description?: string | null;
   status: string;
+  visibility?: AssetVisibility;
+  category?: string | null;
   playbackId: string;
   sourceType: string;
   createdAt: string;
@@ -103,6 +107,8 @@ export interface PlaybackData {
   playerUrl: string;
   title?: string;
   description?: string | null;
+  visibility?: AssetVisibility;
+  category?: string | null;
   durationSec?: number;
   canEdit?: boolean;
   publicSettings?: AssetPublicSettings;
@@ -141,11 +147,25 @@ export interface PlanInfo {
   limits: PlanLimits;
 }
 
+export type AuthMode = 'demo' | 'production';
+
+export interface DemoAccountInfo {
+  role: 'admin' | 'user';
+  label: string;
+  email: string;
+  orgRole: 'owner' | 'member';
+  quickFillPassword?: string | null;
+}
+
 export interface ServerConfig {
   aiAvailable: boolean;
   chaptersAvailable: boolean;
   /** `true` on Hovod Cloud, `false`/absent on every self-hosted install. */
   cloud?: boolean;
+  /** Authoritative backend auth mode: `demo` in dev/local, `production` in production builds. */
+  authMode?: AuthMode;
+  /** Populated strictly in dev/demo mode; never present in production. */
+  demoAccounts?: DemoAccountInfo[];
   /** Only populated in cloud mode. */
   plans?: PlanInfo[];
   /** Whether the server can actually send email (Resend configured). */

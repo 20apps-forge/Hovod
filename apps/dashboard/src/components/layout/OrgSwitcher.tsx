@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Organization } from '../../lib/types.js';
 import { api } from '../../lib/api.js';
-import { getCurrentOrgId, setToken } from '../../lib/auth.js';
+import { adminPath, getCurrentOrgId, setToken } from '../../lib/auth.js';
 import { useSettings } from '../../lib/settings-context.js';
 import { useServerConfig } from '../../lib/server-config.js';
 import { formatPlanPrice, resolvePlans } from '../../lib/plans.js';
@@ -117,7 +117,7 @@ export function OrgSwitcher() {
         body: JSON.stringify({ orgId }),
       });
       setToken(token);
-      window.location.href = '/videos';
+      window.location.href = adminPath('/videos');
     } catch {
       setSwitching(false);
     }
@@ -136,7 +136,7 @@ export function OrgSwitcher() {
       setToken(token);
       // In cloud mode the org exists but is unpaid: dropping the user on /videos
       // would show them a paywall instead of the checkout they just asked for.
-      window.location.href = checkoutUrl ?? '/videos';
+      window.location.href = checkoutUrl ?? adminPath('/videos');
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : t.orgs.failedCreateOrg);
       setSwitching(false);

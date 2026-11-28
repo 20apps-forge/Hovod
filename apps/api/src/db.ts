@@ -8,8 +8,9 @@ import {
   runMigrations as runDbMigrations,
   type MigrationLogger,
 } from '@hovod/db';
-import { env } from './env.js';
+import { env, hasExternalDb, isProduction } from './env.js';
 import { hashPassword } from './services/cloud.js';
+import { createMockDb } from './mock-db.js';
 
 /* ─── Auto-detect DB pool size from hardware ──────────────── */
 const totalMemGB = os.totalmem() / (1024 ** 3);
@@ -17,10 +18,99 @@ const totalMemGB = os.totalmem() / (1024 ** 3);
 const autoPoolSize = Math.min(50, Math.max(10, Math.floor(totalMemGB * 3)));
 const poolSize = env.DB_POOL_SIZE ?? autoPoolSize;
 
-export const { db, pool } = createDb(env.DATABASE_URL, {
-  connectionLimit: poolSize,
-  idleTimeout: 60_000,
+type RealDbReturn = ReturnType<typeof createDb>;
+
+let realInstance: RealDbReturn | null = null;
+let mockInstance: ReturnType<typeof createMockDb> | null = null;
+let usingMock = !hasExternalDb && !isProduction;
+
+if (hasExternalDb) {
+  try {
+    realInstance = createDb(env.DATABASE_URL, {
+      connectionLimit: poolSize,
+      idleTimeout: 60_000,
+    });
+  } catch (err) {
+    if (isProduction) throw err;
+    usingMock = true;
+  }
+}
+
+if (usingMock && !isProduction) {
+  mockInstance = createMockDb();
+}
+
+function activeDb(): RealDbReturn['db'] {
+  if (usingMock || !realInstance) {
+    if (!mockInstance) mockInstance = createMockDb();
+    return mockInstance.db as unknown as RealDbReturn['db'];
+  }
+  return realInstance.db;
+}
+
+function activePool(): RealDbReturn['pool'] {
+  if (usingMock || !realInstance) {
+    if (!mockInstance) mockInstance = createMockDb();
+    return mockInstance.pool as unknown as RealDbReturn['pool'];
+  }
+  return realInstance.pool;
+}
+
+export const db = new Proxy({} as RealDbReturn['db'], {
+  get(_target, prop, receiver) {
+    const inst = activeDb();
+    const val = Reflect.get(inst as object, prop, receiver);
+    return typeof val === 'function' ? val.bind(inst) : val;
+  },
 });
+
+export const pool = new Proxy({} as RealDbReturn['pool'], {
+  get(_target, prop, receiver) {
+    const inst = activePool();
+    const val = Reflect.get(inst as object, prop, receiver);
+    return typeof val === 'function' ? val.bind(inst) : val;
+  },
+});
+
+export function isMockDb(): boolean {
+  return usingMock;
+}
+
+/**
+ * Verify DB connectivity at startup. Falls back to the in-memory mock DB if
+ * `DATABASE_URL` is unset or unreachable.
+ */
+export async function initDb(logger: MigrationLogger = console): Promise<void> {
+  if (!hasExternalDb || !realInstance) {
+    if (isProduction) {
+      throw new Error('Production mode requires a valid DATABASE_URL and real MySQL/MariaDB database');
+    }
+    usingMock = true;
+    if (!mockInstance) mockInstance = createMockDb();
+    logger.warn('[Dev/Demo] DATABASE_URL not configured — using in-memory database (data resets on restart)');
+    return;
+  }
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    await Promise.race([
+      realInstance.pool.query('SELECT 1'),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Connection timeout')), isProduction ? 5000 : 1500);
+      }),
+    ]);
+    usingMock = false;
+  } catch (err) {
+    if (isProduction) {
+      throw new Error(`Production database connection failed: ${(err as Error).message}`);
+    }
+    usingMock = true;
+    if (!mockInstance) mockInstance = createMockDb();
+    realInstance.pool.end().catch(() => {});
+    logger.warn(`[Dev/Demo] Database unreachable (${(err as Error).message}) — falling back to in-memory database`);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * Apply pending SQL migrations from `packages/db/migrations`.
@@ -29,7 +119,8 @@ export const { db, pool } = createDb(env.DATABASE_URL, {
  * bookkeeping, legacy-install repair). Any failure is rethrown so the boot aborts.
  */
 export async function runMigrations(logger: MigrationLogger = console): Promise<void> {
-  await runDbMigrations(pool, { migrationsDir: MIGRATIONS_DIR, logger });
+  if (usingMock) return;
+  await runDbMigrations(activePool(), { migrationsDir: MIGRATIONS_DIR, logger });
 }
 
 /**
@@ -40,14 +131,17 @@ export async function runMigrations(logger: MigrationLogger = console): Promise<
  * assigns orphaned assets, and applies the NOT NULL constraint.
  */
 export async function bootstrapDefaultOrg(): Promise<void> {
-  const [result] = await pool.query(
+  if (usingMock) return;
+
+  const currentPool = activePool();
+  const [result] = await currentPool.query(
     'SELECT COUNT(*) as cnt FROM assets WHERE org_id IS NULL',
   ) as any;
   const nullCount = result?.[0]?.cnt ?? 0;
 
   if (nullCount === 0) {
     // Ensure NOT NULL constraint (idempotent)
-    await pool.query(
+    await currentPool.query(
       'ALTER TABLE assets MODIFY org_id VARCHAR(36) NOT NULL',
     ).catch(() => { /* already NOT NULL */ });
     return;
@@ -55,7 +149,7 @@ export async function bootstrapDefaultOrg(): Promise<void> {
 
   // Check if a default org already exists
   const DEFAULT_ORG_SLUG = 'default';
-  const [existingOrg] = await pool.query(
+  const [existingOrg] = await currentPool.query(
     'SELECT id FROM organizations WHERE slug = ?',
     [DEFAULT_ORG_SLUG],
   ) as any;
@@ -70,17 +164,17 @@ export async function bootstrapDefaultOrg(): Promise<void> {
     const memberId = nanoid(ID_LENGTH.MEMBER);
     const tempPassword = nanoid(32);
 
-    await pool.query(
+    await currentPool.query(
       'INSERT INTO users (id, email, password_hash, name) VALUES (?, ?, ?, ?)',
       [userId, 'admin@localhost', hashPassword(tempPassword), 'Admin'],
     );
 
-    await pool.query(
+    await currentPool.query(
       'INSERT INTO organizations (id, name, slug, owner_id) VALUES (?, ?, ?, ?)',
       [orgId, 'Default', DEFAULT_ORG_SLUG, userId],
     );
 
-    await pool.query(
+    await currentPool.query(
       'INSERT INTO org_members (id, org_id, user_id, role) VALUES (?, ?, ?, ?)',
       [memberId, orgId, userId, ORG_ROLE.OWNER],
     );
@@ -96,13 +190,13 @@ export async function bootstrapDefaultOrg(): Promise<void> {
   }
 
   // Assign orphaned assets and settings to the default org
-  await pool.query('UPDATE assets SET org_id = ? WHERE org_id IS NULL', [defaultOrgId]);
-  await pool.query('UPDATE settings SET org_id = ? WHERE org_id IS NULL', [defaultOrgId]);
+  await currentPool.query('UPDATE assets SET org_id = ? WHERE org_id IS NULL', [defaultOrgId]);
+  await currentPool.query('UPDATE settings SET org_id = ? WHERE org_id IS NULL', [defaultOrgId]);
   // Sessions imported by migration 0002 from assets that had no org yet
-  await pool.query("UPDATE playback_sessions SET org_id = ? WHERE org_id = ''", [defaultOrgId]);
+  await currentPool.query("UPDATE playback_sessions SET org_id = ? WHERE org_id = ''", [defaultOrgId]);
 
   // Apply NOT NULL constraint
-  await pool.query(
+  await currentPool.query(
     'ALTER TABLE assets MODIFY org_id VARCHAR(36) NOT NULL',
   ).catch(() => { /* already NOT NULL */ });
 

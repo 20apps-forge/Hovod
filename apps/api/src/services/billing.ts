@@ -10,7 +10,7 @@ import {
   type Plan,
 } from '@hovod/db';
 import { db } from '../db.js';
-import { env, appUrl } from '../env.js';
+import { env, adminUrl } from '../env.js';
 import { AppError } from '../middleware/error-handler.js';
 import { invalidateEntitlement } from './entitlements.js';
 import { sendEmail, welcomeTemplate, paymentFailedTemplate, subscriptionCanceledTemplate } from './email.js';
@@ -32,7 +32,7 @@ export function getStripe(): Stripe {
   if (stripeClient) return stripeClient;
   if (!env.STRIPE_SECRET_KEY) throw new AppError(503, 'Billing is not configured on this server');
   stripeClient = new Stripe(env.STRIPE_SECRET_KEY, {
-    appInfo: { name: 'Hovod', url: 'https://github.com/synapsr/hovod' },
+    appInfo: { name: 'StreamDock' },
     maxNetworkRetries: 2,
   });
   return stripeClient;
@@ -200,8 +200,8 @@ export async function createCheckoutSession(orgId: string, customerId: string, p
       line_items: [{ price: priceIdFor(plan), quantity: 1 }],
       client_reference_id: orgId,
       subscription_data: { metadata: { orgId } },
-      success_url: `${appUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${appUrl}/billing/cancel`,
+      success_url: `${adminUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${adminUrl}/billing/cancel`,
       automatic_tax: { enabled: true },
       tax_id_collection: { enabled: true },
       billing_address_collection: 'required',
@@ -234,7 +234,7 @@ export async function createPortalSession(customerId: string): Promise<string> {
   const session = await stripeCall('opening the billing portal', () =>
     getStripe().billingPortal.sessions.create({
       customer: customerId,
-      return_url: `${appUrl}/settings`,
+      return_url: `${adminUrl}/settings`,
       // Without an explicit configuration Stripe uses the account default, which
       // is wrong when the account also serves another product.
       ...(env.STRIPE_PORTAL_CONFIGURATION_ID

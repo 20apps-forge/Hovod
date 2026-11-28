@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TubeX — Dark Video Tube</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: { ink: '#0f0f0f', surface: '#181818', accent: '#e50914' },
+        fontFamily: { sans: ['-apple-system','BlinkMacSystemFont','Segoe UI','Roboto','Helvetica Neue','Arial','sans-serif'] }
+      }
+    }
+  }
+</script>
+<style>
+  html { scroll-behavior: smooth; }
+  body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #0f0f0f; }
+  ::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3d3d3d; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+  /* Line clamp fallback */
+  .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Buttons */
+  .icon-btn { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; color: #d4d4d4; transition: background .15s, color .15s; }
+  .icon-btn:hover { background: rgba(255,255,255,.1); color: #fff; }
+
+  .quick-btn { height: 30px; padding: 0 11px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .01em;
+               color: #a3a3a3; background: #181818; white-space: nowrap; transition: all .15s ease; }
+  .quick-btn:hover { background: #262626; color: #fff; }
+  .quick-btn.active { background: #e50914; color: #fff; box-shadow: 0 4px 14px -4px rgba(229,9,20,.7); }
+
+  .pill { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+          white-space: nowrap; background: #181818; color: #a3a3a3; transition: all .15s ease; }
+  .pill:hover { background: #262626; color: #fff; }
+  .pill.active { background: #f3f3f3; color: #0f0f0f; }
+  .pill.pill-paid { color: #fbbf24; }
+  .pill.pill-paid.active { background: #fbbf24; color: #0f0f0f; }
+  .pill.pill-free { color: #34d399; }
+  .pill.pill-free.active { background: #34d399; color: #0f0f0f; }
+
+  .pg { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12px; font-weight: 700;
+        background: #181818; color: #a3a3a3; transition: all .15s ease; }
+  .pg:hover:not(:disabled) { background: #262626; color: #fff; }
+  .pg:disabled { opacity: .3; cursor: not-allowed; }
+  .pg-active { background: #e50914; color: #fff; }
+
+  /* Animations */
+  @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
+  .pop { animation: pop .2s cubic-bezier(.2,.8,.3,1) both; }
+  @keyframes slideIn { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+  .slide-in { animation: slideIn .22s cubic-bezier(.2,.8,.3,1) both; }
+  @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+  .fade-in { animation: fadeIn .18s ease both; }
+  @keyframes lockPulse { 0%,100% { transform: scale(1) } 50% { transform: scale(1.06) } }
+  .lock-pulse { animation: lockPulse 2.4s ease-in-out infinite; }
+
+  video::-webkit-media-controls-panel { background-image: linear-gradient(transparent, rgba(0,0,0,.75)); }
+
+  /* Toast */
+  #toast { position: fixed; bottom: 22px; left: 50%; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+           background: #1f1f1f; border: 1px solid rgba(255,255,255,.08); padding: 9px 16px; border-radius: 999px;
+           font-size: 12px; font-weight: 600; color: #f3f3f3; z-index: 120; transition: opacity .22s ease, transform .22s ease;
+           box-shadow: 0 12px 30px -10px rgba(0,0,0,.8); }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body class="bg-ink text-neutral-100 font-sans antialiased selection:bg-accent selection:text-white">
+
+<!-- ================= HEADER ================= -->
+<header class="sticky top-0 z-40 bg-ink/95 backdrop-blur-md border-b border-white/5">
+  <div class="mx-auto max-w-[1800px] flex items-center gap-2 sm:gap-3 px-3 sm:px-4 h-14">
+
+    <!-- Menu + Brand -->
+    <button id="menuBtn" class="icon-btn shrink-0" aria-label="Open menu">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/>
+      </svg>
+    </button>
+
+    <a href="#" class="flex items-center gap-2 shrink-0">
+      <span class="w-7 h-7 rounded-md bg-accent grid place-items-center shadow-lg shadow-accent/25">
+        <svg class="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </span>
+      <span class="hidden sm:block text-[15px] font-extrabold tracking-tight">TUBE<span class="text-accent">X</span></span>
+    </a>
+
+    <!-- Search -->
+    <div class="flex-1 flex justify-center px-1 sm:px-3 min-w-0">
+      <div class="relative w-full max-w-lg">
+        <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="m20 20-3.6-3.6"/>
+        </svg>
+        <input id="search" type="text" autocomplete="off" placeholder="Search videos, channels, tags…"
+               class="w-full h-9 pl-9 pr-9 rounded-full bg-surface text-[13px] placeholder:text-neutral-500 outline-none ring-1 ring-white/5 focus:ring-accent/60 focus:bg-[#1f1f1f] transition">
+        <button id="clearBtn" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 grid place-items-center" aria-label="Clear search">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Right actions -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="hidden md:flex items-center gap-1.5">
+        <button class="quick-btn" data-quick="trending">Trending</button>
+        <button class="quick-btn" data-quick="top">Top Rated</button>
+        <button class="quick-btn" data-quick="hd">HD</button>
+      </div>
+      <button class="icon-btn hidden sm:grid" aria-label="Upload">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+        </svg>
+      </button>
+      <button class="w-8 h-8 rounded-full bg-gradient-to-br from-accent to-[#7a0309] grid place-items-center text-[11px] font-bold text-white ring-1 ring-white/10" aria-label="Account">AX</button>
+    </div>
+  </div>
+</header>
+
+<!-- ================= CATEGORY PILLS ================= -->
+<div class="sticky top-14 z-30 bg-ink/95 backdrop-blur-md border-b border-white/5">
+  <div id="pills" class="mx-auto max-w-[1800px] flex items-center gap-1.5 px-3 sm:px-4 py-2 overflow-x-auto no-scrollbar"></div>
+</div>
+
+<!-- ================= GRID ================= -->
+<main class="mx-auto max-w-[1800px] px-3 sm:px-4 py-3 sm:py-4">
+  <div class="flex items-center justify-between mb-2.5">
+    <p id="count" class="text-[11px] text-neutral-500"></p>
+    <p id="sortLabel" class="text-[11px] text-neutral-600 hidden sm:block">Sorted by relevance</p>
+  </div>
+
+  <div id="grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3"></div>
+
+  <nav id="pagination" class="flex items-center justify-center gap-1.5 mt-6 mb-2"></nav>
+</main>
+
+<!-- ================= FOOTER ================= -->
+<footer class="border-t border-white/5 mt-4">
+  <div class="mx-auto max-w-[1800px] px-3 sm:px-4 h-12 flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+    <p class="shrink-0">© 2025 TubeX</p>
+    <div class="flex items-center gap-3 sm:gap-4 overflow-x-auto no-scrollbar">
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">About</a>
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">Premium</a>
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">Press</a>
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">Terms</a>
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">Privacy</a>
+      <a href="#" class="hover:text-neutral-200 transition whitespace-nowrap">Contact</a>
+    </div>
+  </div>
+</footer>
+
+<!-- ================= DRAWER ================= -->
+<div id="drawer" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0 bg-black/65 fade-in" data-drawer-close></div>
+  <aside class="absolute left-0 top-0 h-full w-64 bg-surface border-r border-white/5 flex flex-col slide-in">
+    <div class="flex items-center gap-2 px-4 h-14 border-b border-white/5">
+      <span class="w-7 h-7 rounded-md bg-accent grid place-items-center">
+        <svg class="w-3.5 h-3.5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </span>
+      <span class="text-[15px] font-extrabold tracking-tight">TUBE<span class="text-accent">X</span></span>
+    </div>
+    <nav class="p-2 text-[13px] font-medium flex-1 overflow-y-auto">
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-200">Home</a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-200">Trending</a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-200">Subscriptions</a>
+      <div class="my-2 border-t border-white/5"></div>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-amber-400">
+        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8L12 2z"/></svg>
+        Premium
+      </a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-400">Library</a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-400">History</a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-400">Watch Later</a>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-400">Liked Videos</a>
+      <div class="my-2 border-t border-white/5"></div>
+      <a href="#" class="flex items-center gap-3 px-3 h-9 rounded-lg hover:bg-white/5 text-neutral-400">Settings</a>
+    </nav>
+  </aside>
+</div>
+
+<!-- ================= MODAL PLAYER ================= -->
+<div id="modal" class="fixed inset-0 z-[60] hidden">
+  <div class="absolute inset-0 bg-black/85 backdrop-blur-sm fade-in" data-close></div>
+
+  <div class="relative h-full w-full overflow-y-auto p-2 sm:p-5">
+    <div class="mx-auto max-w-6xl bg-ink sm:rounded-xl ring-1 ring-white/10 overflow-hidden pop shadow-2xl shadow-black/60">
+
+      <div class="flex items-center justify-between px-4 h-12 border-b border-white/5 bg-surface/60">
+        <span class="text-[10px] uppercase tracking-[0.18em] text-neutral-500 font-bold">Now Playing</span>
+        <button data-close class="icon-btn" aria-label="Close player">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="grid lg:grid-cols-3 gap-4 p-3 sm:p-4">
+        <!-- Player column -->
+        <div class="lg:col-span-2 min-w-0">
+          <div class="relative rounded-lg overflow-hidden bg-black ring-1 ring-white/5">
+            <video id="player" class="w-full aspect-video bg-black" controls playsinline preload="metadata"></video>
+
+            <!-- PAYWALL OVERLAY -->
+            <div id="paywall" class="hidden absolute inset-0 z-10 bg-black/92 backdrop-blur-md flex flex-col items-center justify-center text-center gap-3 p-5">
+              <div class="lock-pulse w-14 h-14 rounded-full bg-amber-400/15 ring-1 ring-amber-400/40 grid place-items-center">
+                <svg class="w-6 h-6 text-amber-400" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M12 2a5 5 0 00-5 5v2H6a2 2 0 00-2 2v9a2 2 0 002 2h12a2 2 0 002-2v-9a2 2 0 00-2-2h-1V7a5 5 0 00-5-5zm0 2a3 3 0 013 3v2H9V7a3 3 0 013-3zm0 10a2 2 0 012 2v2a2 2 0 11-4 0v-2a2 2 0 012-2z"/>
+                </svg>
+              </div>
+              <div>
+                <p class="text-[11px] uppercase tracking-[0.2em] text-amber-400/80 font-bold">Premium Video</p>
+                <p id="paywallPrice" class="text-3xl font-extrabold text-amber-400 mt-1">$4.99</p>
+              </div>
+              <button id="unlockBtn" class="h-10 px-6 rounded-full bg-amber-400 text-black text-[12px] font-extrabold hover:bg-amber-300 active:scale-95 transition flex items-center gap-2">
+                Unlock Now
+              </button>
+              <p class="text-[10px] text-neutral-500">One-time purchase • Lifetime access</p>
+            </div>
+          </div>
+
+          <h2 id="mTitle" class="mt-3 text-[15px] sm:text-lg font-bold leading-snug"></h2>
+          <div id="mBadgeRow" class="mt-1.5 flex items-center gap-1.5"></div>
+
+          <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="mAvatar" class="w-7 h-7 rounded-full bg-gradient-to-br from-accent to-[#7a0309] grid place-items-center text-[10px] font-bold shrink-0"></span>
+              <div class="min-w-0">
+                <p id="mChannel" class="text-[12px] font-semibold truncate"></p>
+                <p id="mMeta" class="text-[11px] text-neutral-500 truncate"></p>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="likeBtn" class="h-8 px-3 rounded-full bg-surface hover:bg-[#262626] text-[11px] font-bold flex items-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 11v9H4a1 1 0 01-1-1v-7a1 1 0 011-1h3zm0 0l4.5-7a2 2 0 013.7 1.4L14 10h4.5a2 2 0 011.9 2.6l-2 6A2 2 0 0116.5 20H7"/></svg>
+                <span id="mLikeCount">Like</span>
+              </button>
+              <button class="h-8 px-3 rounded-full bg-surface hover:bg-[#262626] text-[11px] font-bold flex items-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4h9l2 7h5a2 2 0 010 4h-1"/></svg>
+                Save
+              </button>
+            </div>
+          </div>
+
+          <!-- Rating bar -->
+          <div class="mt-3 flex items-center gap-2.5">
+            <span id="mLike" class="text-[11px] font-bold text-neutral-200 w-9 text-right">96%</span>
+            <div class="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div id="mBar" class="h-full bg-accent rounded-full transition-all duration-500" style="width:96%"></div>
+            </div>
+            <span id="mDislike" class="text-[11px] text-neutral-500 w-9">4%</span>
+          </div>
+
+          <!-- Tags -->
+          <div id="mTags" class="mt-3 flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <!-- Related column -->
+        <aside class="min-w-0">
+          <h3 class="text-[11px] uppercase tracking-[0.16em] text-neutral-500 font-bold mb-2">Related Videos</h3>
+          <div id="related" class="space-y-2 max-h-[520px] overflow-y-auto pr-1"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+/* =========================================================
+   MOCK DATA
+   ========================================================= */
+const SRC = [
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4",
+  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/VolkswagenGTIReview.mp4"
+];
+
+/* [title, channel, duration, seconds, quality, views, rating, time, tags, price] */
+const RAW = [
+  ["Neon Nights: A Cinematic City Walk","PixelDrift","12:45",765,"4K",1240000,96,"2 days ago",["Featured","Music"],0],
+  ["Deep Focus — 3 Hour Lo-Fi Study Session","ChillWave","2:58:12",10692,"HD",3400000,98,"1 week ago",["Music","Popular"],0],
+  ["The Physics of a Perfect Free Kick","SportLab","8:21",501,"4K",890000,94,"3 days ago",["Sports","Featured"],4.99],
+  ["Building a PC in 2025 — The Full Guide","TechNova","18:04",1084,"HD",2100000,92,"5 days ago",["Tech","Popular"],0],
+  ["Speedrun: Any% World Record Attempt","GlitchLine","24:11",1451,"HD",640000,89,"1 day ago",["Gaming","Newest"],0],
+  ["Street Food Tour: Osaka at Midnight","NomadBites","15:32",932,"4K",1750000,97,"4 days ago",["Food","Featured"],6.99],
+  ["How Synthesizers Actually Work","Waveform","11:07",667,"HD",420000,93,"6 days ago",["Tech","Music"],0],
+  ["Drone Flight Over the Dolomites","SkyFrame","6:48",408,"4K",980000,95,"2 weeks ago",["Travel","Featured"],4.99],
+  ["Ranking Every Zelda Dungeon","QuestLog","32:19",1939,"HD",1500000,91,"1 week ago",["Gaming"],0],
+  ["Minimal Desk Setup Tour 2025","DeskCraft","9:54",594,"4K",720000,90,"3 days ago",["Tech","Featured"],0],
+  ["The Rise and Fall of Arcades","RetroPulse","21:38",1298,"HD",1100000,94,"2 weeks ago",["Gaming","Featured"],2.99],
+  ["60 Seconds of Pure Adrenaline","ThrillSeek","1:02",62,"4K",560000,88,"5 hours ago",["Sports","Newest"],0],
+  ["Cooking Ramen From Scratch","KitchenLab","14:26",866,"HD",2300000,96,"1 week ago",["Food","Popular"],0],
+  ["Ambient Rain for Deep Sleep","CalmRoom","8:00:00",28800,"HD",5600000,99,"3 weeks ago",["Music","Popular"],0],
+  ["Anatomy of a Film Score","ScoreCraft","17:12",1032,"HD",380000,95,"4 days ago",["Music","Featured"],3.99],
+  ["Cheap vs Expensive Headphones","AudioGeek","13:47",827,"4K",1450000,92,"6 days ago",["Tech"],0],
+  ["Mountain Biking a Volcano Ridge","TrailBlaze","10:33",633,"4K",690000,93,"2 days ago",["Sports","Newest"],0],
+  ["The Art of Pixel Art Animation","BitBrush","16:05",965,"HD",310000,97,"1 week ago",["Gaming","Featured"],4.99],
+  ["Inside a $2M Recording Studio","StudioTour","12:18",738,"4K",870000,91,"5 days ago",["Music","Tech"],7.99],
+  ["Every Mario Kart Track Ranked","QuestLog","27:44",1664,"HD",1900000,90,"2 weeks ago",["Gaming","Popular"],0],
+  ["30 Second Science: Why Ice Floats","QuickLearn","0:34",34,"HD",240000,87,"8 hours ago",["Science","Newest"],0],
+  ["Aerial Tour of Iceland's Highlands","SkyFrame","9:21",561,"4K",1120000,96,"1 week ago",["Travel","Featured"],5.99],
+  ["Mechanical Keyboards Explained","KeySpace","19:58",1198,"HD",530000,94,"4 days ago",["Tech"],0],
+  ["Late Night Jazz Trio — Live Session","BlueNote","42:10",2530,"HD",780000,98,"3 weeks ago",["Music","Featured"],0],
+  ["Shoot Cinematic Video on a Phone","FrameGuide","15:49",949,"4K",1650000,95,"3 days ago",["Tech","Featured","Newest"],9.99],
+  ["24 Hours in the Desert","WildPath","22:31",1351,"HD",2100000,89,"1 week ago",["Travel","Popular"],0],
+  ["The History of Hip-Hop in 10 Minutes","BeatArchive","10:02",602,"HD",950000,93,"2 weeks ago",["Music"],0],
+  ["Satisfying Hydraulic Press Compilation","CrushIt","7:19",439,"HD",3300000,85,"6 days ago",["Science","Popular"],0],
+  ["Sunrise Timelapse Over Tokyo","SkyFrame","3:12",192,"4K",640000,97,"4 days ago",["Travel","Featured"],3.99],
+  ["Chess Openings Explained Fast","GambitLab","8:44",524,"HD",460000,92,"5 days ago",["Education"],0]
+];
+
+const VIDEOS = RAW.map((r, i) => ({
+  id: i + 1,
+  title: r[0],
+  channel: r[1],
+  dur: r[2],
+  sec: r[3],
+  quality: r[4],
+  views: r[5],
+  rating: r[6],
+  time: r[7],
+  tags: r[8],
+  price: r[9] || 0,
+  paid: (r[9] || 0) > 0,
+  thumb: `https://picsum.photos/seed/tubex${i + 1}/640/360`,
+  src: SRC[i % SRC.length]
+}));
+
+const CATEGORIES = ["All","Newest","Popular","4K","Short","Free","Paid","Featured","Music","Gaming","Tech","Sports","Travel","Food","Science","Education"];
+
+/* =========================================================
+   UNLOCKED (paid purchases) — persisted in localStorage
+   ========================================================= */
+let unlocked = new Set();
+try {
+  unlocked = new Set(JSON.parse(localStorage.getItem("tubex_unlocked") || "[]"));
+} catch (e) { unlocked = new Set(); }
+
+function saveUnlocked() {
+  try { localStorage.setItem("tubex_unlocked", JSON.stringify([...unlocked])); } catch (e) {}
+}
+
+/* =========================================================
+   STATE
+   ========================================================= */
+const state = {
+  query: "",
+  category: "All",
+  sort: null,       // null | 'trending' | 'top'
+  hdOnly: false,
+  page: 1,
+  perPage: 12
+};
+
+/* =========================================================
+   DOM REFS
+   ========================================================= */
+const grid        = document.getElementById("grid");
+const pillsEl     = document.getElementById("pills");
+const pagination  = document.getElementById("pagination");
+const searchInput = document.getElementById("search");
+const clearBtn    = document.getElementById("clearBtn");
+const countEl     = document.getElementById("count");
+const sortLabel   = document.getElementById("sortLabel");
+const modal       = document.getElementById("modal");
+const player      = document.getElementById("player");
+const paywall     = document.getElementById("paywall");
+const unlockBtn   = document.getElementById("unlockBtn");
+const drawer      = document.getElementById("drawer");
+const toastEl     = document.getElementById("toast");
+
+/* =========================================================
+   HELPERS
+   ========================================================= */
+function fmtViews(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M views";
+  if (n >= 1e3) return Math.round(n / 1e3) + "K views";
+  return n + " views";
+}
+function initials(name) {
+  return name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
+}
+function priceLabel(v) {
+  return "$" + v.price.toFixed(2);
+}
+let toastTimer = null;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+}
+
+/* =========================================================
+   FILTER + SORT
+   ========================================================= */
+function getFiltered() {
+  const q = state.query.trim().toLowerCase();
+
+  let list = VIDEOS.filter(v => {
+    if (q) {
+      const hit = v.title.toLowerCase().includes(q)
+        || v.channel.toLowerCase().includes(q)
+        || v.tags.some(t => t.toLowerCase().includes(q));
+      if (!hit) return false;
+    }
+    if (state.hdOnly && v.quality !== "HD" && v.quality !== "4K") return false;
+    return true;
+  });
+
+  switch (state.category) {
+    case "All": break;
+    case "Newest":  list = list.slice().sort((a, b) => b.id - a.id); break;
+    case "Popular": list = list.slice().sort((a, b) => b.views - a.views); break;
+    case "4K":      list = list.filter(v => v.quality === "4K"); break;
+    case "Short":   list = list.filter(v => v.sec <= 300); break;
+    case "Free":    list = list.filter(v => !v.paid); break;
+    case "Paid":    list = list.filter(v => v.paid); break;
+    default:        list = list.filter(v => v.tags.includes(state.category));
+  }
+
+  if (state.sort === "trending") list = list.slice().sort((a, b) => b.views - a.views);
+  if (state.sort === "top")      list = list.slice().sort((a, b) => b.rating - a.rating);
+
+  return list;
+}
+
+/* =========================================================
+   RENDER: PILLS
+   ========================================================= */
+function renderPills() {
+  pillsEl.innerHTML = CATEGORIES.map(c => {
+    const extra = c === "Paid" ? " pill-paid" : c === "Free" ? " pill-free" : "";
+    return `<button class="pill${extra} ${c === state.category ? "active" : ""}" data-cat="${c}">${c}</button>`;
+  }).join("");
+}
+
+/* =========================================================
+   BADGES (Free / Paid / Unlocked)
+   ========================================================= */
+function cardBadge(v) {
+  if (!v.paid) {
+    return `<span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-emerald-500/90 text-[10px] font-extrabold tracking-wide">FREE</span>`;
+  }
+  if (unlocked.has(v.id)) {
+    return `<span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-emerald-500/90 text-[10px] font-extrabold tracking-wide">✓ ${priceLabel(v)}</span>`;
+  }
+  return `<span class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-amber-400 text-black text-[10px] font-extrabold tracking-wide">${priceLabel(v)}</span>`;
+}
+
+function modalBadge(v) {
+  if (!v.paid) {
+    return `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 text-[10px] font-extrabold tracking-wide">FREE</span>`;
+  }
+  if (unlocked.has(v.id)) {
+    return `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30 text-[10px] font-extrabold tracking-wide">UNLOCKED • ${priceLabel(v)}</span>`;
+  }
+  return `<span class="px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-400 ring-1 ring-amber-400/30 text-[10px] font-extrabold tracking-wide">PREMIUM • ${priceLabel(v)}</span>`;
+}
+
+/* =========================================================
+   RENDER: CARD
+   ========================================================= */
+function cardHTML(v) {
+  return `
+  <article class="group cursor-pointer select-none" data-id="${v.id}">
+    <div class="relative aspect-video rounded-lg overflow-hidden bg-surface ring-1 ring-white/5">
+      <img src="${v.thumb}" alt="" loading="lazy"
+           class="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.08]">
+      <div class="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity duration-200"></div>
+      <div class="absolute inset-0 grid place-items-center opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200">
+        <span class="w-11 h-11 rounded-full bg-accent/95 grid place-items-center shadow-lg shadow-black/60">
+          <svg class="w-4 h-4 text-white translate-x-[1px]" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </span>
+      </div>
+      <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/85 text-[10px] font-bold tracking-wide">${v.dur}</span>
+      <span class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded ${v.quality === "4K" ? "bg-accent" : "bg-black/85"} text-[10px] font-extrabold tracking-wide">${v.quality}</span>
+      ${cardBadge(v)}
+    </div>
+    <h3 class="mt-2 text-[13px] font-semibold leading-snug line-clamp-2 text-neutral-100 group-hover:text-white transition-colors">${v.title}</h3>
+    <div class="mt-1 flex items-center gap-1.5 text-[11px] text-neutral-400">
+      <span class="truncate">${fmtViews(v.views)}</span>
+      <span class="opacity-40">•</span>
+      <span>${v.rating}%</span>
+      <span class="opacity-40">•</span>
+      <span class="whitespace-nowrap">${v.time}</span>
+    </div>
+  </article>`;
+}
+
+/* =========================================================
+   RENDER: PAGINATION
+   ========================================================= */
+function renderPagination(totalPages) {
+  if (totalPages <= 1) { pagination.innerHTML = ""; return; }
+  const p = state.page;
+  let html = `<button class="pg" data-page="${p - 1}" ${p === 1 ? "disabled" : ""} aria-label="Previous">‹</button>`;
+  for (let i = 1; i <= totalPages; i++) {
+    html += `<button class="pg ${i === p ? "pg-active" : ""}" data-page="${i}">${i}</button>`;
+  }
+  html += `<button class="pg" data-page="${p + 1}" ${p === totalPages ? "disabled" : ""} aria-label="Next">›</button>`;
+  pagination.innerHTML = html;
+}
+
+/* =========================================================
+   RENDER: MAIN
+   ========================================================= */
+function render() {
+  const list = getFiltered();
+  const totalPages = Math.max(1, Math.ceil(list.length / state.perPage));
+  if (state.page > totalPages) state.page = totalPages;
+
+  const start = (state.page - 1) * state.perPage;
+  const items = list.slice(start, start + state.perPage);
+
+  grid.innerHTML = items.length
+    ? items.map(cardHTML).join("")
+    : `<div class="col-span-full py-20 text-center">
+         <p class="text-neutral-400 text-sm font-semibold">No videos found</p>
+         <p class="text-neutral-600 text-xs mt-1">Try a different search or category</p>
+       </div>`;
+
+  countEl.textContent = list.length
+    ? `${start + 1}–${start + items.length} of ${list.length} videos`
+    : "0 videos";
+
+  sortLabel.textContent = state.sort === "trending" ? "Sorted by trending"
+    : state.sort === "top" ? "Sorted by top rated"
+    : state.hdOnly ? "Filtered: HD & above"
+    : "Sorted by relevance";
+
+  renderPagination(totalPages);
+}
+
+/* =========================================================
+   MODAL PLAYER + PAYWALL
+   ========================================================= */
+let currentVideo = null;
+
+function relatedFor(v) {
+  const same = VIDEOS.filter(x => x.id !== v.id && x.tags.some(t => v.tags.includes(t)));
+  const rest = VIDEOS.filter(x => x.id !== v.id && !same.includes(x));
+  return [...same, ...rest].slice(0, 8);
+}
+
+function relatedHTML(v) {
+  let tag = "";
+  if (v.paid && !unlocked.has(v.id)) {
+    tag = `<span class="absolute top-0.5 right-0.5 px-1 rounded bg-amber-400 text-black text-[8px] font-extrabold">${priceLabel(v)}</span>`;
+  } else if (v.paid) {
+    tag = `<span class="absolute top-0.5 right-0.5 px-1 rounded bg-emerald-500/90 text-[8px] font-extrabold">✓</span>`;
+  }
+  return `
+  <button data-rel="${v.id}" class="w-full flex gap-2 text-left group/rel">
+    <div class="relative w-[104px] shrink-0 aspect-video rounded-md overflow-hidden bg-surface ring-1 ring-white/5">
+      <img src="${v.thumb}" alt="" loading="lazy" class="w-full h-full object-cover transition-opacity group-hover/rel:opacity-70">
+      <span class="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/85 text-[9px] font-bold">${v.dur}</span>
+      ${tag}
+    </div>
+    <div class="min-w-0 py-0.5">
+      <p class="text-[12px] font-semibold leading-snug line-clamp-2 group-hover/rel:text-white transition-colors">${v.title}</p>
+      <p class="text-[10px] text-neutral-400 mt-1 truncate">${v.channel}</p>
+      <p class="text-[10px] text-neutral-500 truncate">${fmtViews(v.views)} • ${v.time}</p>
+    </div>
+  </button>`;
+}
+
+function playVideo(v) {
+  paywall.classList.add("hidden");
+  player.src = v.src;
+  player.poster = v.thumb;
+  player.load();
+  const p = player.play();
+  if (p && p.catch) p.catch(() => {});
+}
+
+function showPaywall(v) {
+  paywall.classList.remove("hidden");
+  document.getElementById("paywallPrice").textContent = priceLabel(v);
+  unlockBtn.disabled = false;
+  unlockBtn.innerHTML = "Unlock Now";
+  player.removeAttribute("src");
+  player.poster = v.thumb;
+  player.load();
+}
+
+function openVideo(id) {
+  const v = VIDEOS.find(x => x.id === id);
+  if (!v) return;
+  currentVideo = v;
+
+  document.getElementById("mTitle").textContent = v.title;
+  document.getElementById("mBadgeRow").innerHTML = modalBadge(v);
+  document.getElementById("mChannel").textContent = v.channel;
+  document.getElementById("mAvatar").textContent = initials(v.channel);
+  document.getElementById("mMeta").textContent = `${fmtViews(v.views)} • ${v.time} • ${v.quality}`;
+
+  const like = v.rating, dislike = 100 - v.rating;
+  document.getElementById("mLike").textContent = like + "%";
+  document.getElementById("mDislike").textContent = dislike + "%";
+  document.getElementById("mBar").style.width = like + "%";
+  document.getElementById("mLikeCount").textContent = fmtViews(Math.round(v.views * (v.rating / 100))).replace(" views", "");
+
+  document.getElementById("mTags").innerHTML = v.tags
+    .map(t => `<span class="px-2 py-0.5 rounded-full bg-surface text-[10px] font-bold text-neutral-400">#${t}</span>`)
+    .join("");
+
+  document.getElementById("related").innerHTML = relatedFor(v).map(relatedHTML).join("");
+
+  if (v.paid && !unlocked.has(v.id)) {
+    showPaywall(v);
+  } else {
+    playVideo(v);
+  }
+
+  modal.classList.remove("hidden");
+  document.documentElement.classList.add("overflow-hidden");
+  modal.querySelector(".overflow-y-auto").scrollTop = 0;
+}
+
+function closeModal() {
+  modal.classList.add("hidden");
+  document.documentElement.classList.remove("overflow-hidden");
+  currentVideo = null;
+  paywall.classList.add("hidden");
+  player.pause();
+  player.removeAttribute("src");
+  player.load();
+}
+
+/* =========================================================
+   UNLOCK FLOW (simulated purchase)
+   ========================================================= */
+unlockBtn.addEventListener("click", () => {
+  const v = currentVideo;
+  if (!v || unlocked.has(v.id)) return;
+
+  unlockBtn.disabled = true;
+  unlockBtn.innerHTML = `
+    <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="4"/>
+      <path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+    </svg> Processing…`;
+
+  setTimeout(() => {
+    unlocked.add(v.id);
+    saveUnlocked();
+    render(); // refresh grid badges
+
+    toast(`"${v.title.length > 28 ? v.title.slice(0, 28) + "…" : v.title}" unlocked!`);
+
+    if (currentVideo && currentVideo.id === v.id) {
+      playVideo(v);
+      document.getElementById("mBadgeRow").innerHTML = modalBadge(v);
+      document.getElementById("related").innerHTML = relatedFor(v).map(relatedHTML).join("");
+    }
+  }, 900);
+});
+
+/* =========================================================
+   EVENTS
+   ========================================================= */
+// Grid → open modal
+grid.addEventListener("click", e => {
+  const card = e.target.closest("[data-id]");
+  if (card) openVideo(Number(card.dataset.id));
+});
+
+// Related list → switch video
+document.getElementById("related").addEventListener("click", e => {
+  const btn = e.target.closest("[data-rel]");
+  if (btn) openVideo(Number(btn.dataset.rel));
+});
+
+// Pagination
+pagination.addEventListener("click", e => {
+  const btn = e.target.closest("[data-page]");
+  if (!btn || btn.disabled) return;
+  const page = Number(btn.dataset.page);
+  if (page === state.page) return;
+  state.page = page;
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+// Category pills
+pillsEl.addEventListener("click", e => {
+  const btn = e.target.closest("[data-cat]");
+  if (!btn) return;
+  state.category = btn.dataset.cat;
+  state.page = 1;
+  renderPills();
+  render();
+});
+
+// Search
+searchInput.addEventListener("input", () => {
+  state.query = searchInput.value;
+  state.page = 1;
+  clearBtn.classList.toggle("hidden", state.query.length === 0);
+  render();
+});
+
+clearBtn.addEventListener("click", () => {
+  searchInput.value = "";
+  state.query = "";
+  state.page = 1;
+  clearBtn.classList.add("hidden");
+  searchInput.focus();
+  render();
+});
+
+// Quick filters
+document.querySelectorAll("[data-quick]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const type = btn.dataset.quick;
+    if (type === "hd") {
+      state.hdOnly = !state.hdOnly;
+    } else {
+      state.sort = state.sort === type ? null : type;
+    }
+    state.page = 1;
+    syncQuick();
+    render();
+  });
+});
+
+function syncQuick() {
+  document.querySelectorAll("[data-quick]").forEach(b => {
+    const t = b.dataset.quick;
+    const on = (t === "hd" && state.hdOnly) || (t === state.sort);
+    b.classList.toggle("active", on);
+  });
+}
+
+// Modal close
+modal.addEventListener("click", e => {
+  if (e.target.closest("[data-close]")) closeModal();
+});
+
+// Drawer
+document.getElementById("menuBtn").addEventListener("click", () => drawer.classList.remove("hidden"));
+drawer.addEventListener("click", e => {
+  if (e.target.closest("[data-drawer-close]") || e.target.closest("a")) drawer.classList.add("hidden");
+});
+
+// Keyboard
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (!modal.classList.contains("hidden")) closeModal();
+    drawer.classList.add("hidden");
+  }
+  if (e.key === "/" && document.activeElement !== searchInput) {
+    e.preventDefault();
+    searchInput.focus();
+  }
+});
+
+/* =========================================================
+   INIT
+   ========================================================= */
+renderPills();
+syncQuick();
+render();
+</script>
+</body>
+</html>

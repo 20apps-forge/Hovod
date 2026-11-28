@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { OrgSwitcher } from './OrgSwitcher.js';
 import { logout, scheduleExpiryLogout } from '../../lib/auth.js';
 import { useSubscription } from '../SubscriptionGate.js';
@@ -60,16 +60,16 @@ export function Sidebar({ mobileOpen, onClose }: SidebarProps) {
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        {/* Logo — always Hovod branding, tinted with org primary color */}
+        {/* Logo — always StreamDock branding, tinted with org primary color */}
         <div className="flex items-center justify-between h-14 px-5 shrink-0">
-          <a href="/videos" className="flex items-center gap-2.5">
+          <Link to="/videos" className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-lg bg-accent-600 flex items-center justify-center" aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 14 14" fill="white">
                 <path d="M3 1v12l9.5-6z" />
               </svg>
             </div>
-            <span className="text-[15px] font-semibold tracking-tight text-zinc-50">Hovod</span>
-          </a>
+            <span className="text-[15px] font-semibold tracking-tight text-zinc-50">StreamDock</span>
+          </Link>
           {/* Mobile close */}
           <button
             onClick={onClose}

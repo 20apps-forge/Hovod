@@ -34,7 +34,7 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, {
   }
 
   componentDidCatch(error: Error) {
-    console.error('[hovod] Unhandled render error:', error);
+    console.error('[streamdock] Unhandled render error:', error);
   }
 
   render() {

@@ -1,6 +1,6 @@
 {
-  "name": "hovod",
-  "description": "Self-hosted, open-source video platform. Upload, transcode, stream.",
+  "name": "streamdock",
+  "description": "StreamDock — Self-hosted, open-source video platform. Upload, transcode, stream.",
   "private": true,
   "version": "1.0.4",
   "license": "MIT",
@@ -24,9 +24,10 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @hovod/db && npm run build -w @hovod/api && npm run build -w @hovod/worker && npm run build -w @hovod/dashboard",
-    "dev": "echo 'Use app-level dev commands — see CLAUDE.md'",
-    "lint": "npm run -ws lint",
+    "build": "npm run build -w @hovod/db && npm run build -w @hovod/api && npm run build -w @hovod/worker && npm run build -w @hovod/dashboard && npm run build -w @hovod/user",
+    "dev": "([ -f packages/db/dist/index.js ] || npm run build -w @hovod/db) && ([ -f apps/dashboard/dist/index.html ] || npm run build -w @hovod/dashboard) && ([ -f apps/user/dist/index.html ] || npm run build -w @hovod/user) && npm run dev -w @hovod/api",
+    "start": "npm run start -w @hovod/api",
+    "lint": "npm run lint -w @hovod/dashboard && npm run lint -w @hovod/user",
     "typecheck": "npm run -ws typecheck",
     "check:env-docs": "node scripts/check-env-docs.mjs",
     "check:endpoints": "node scripts/check-endpoint-docs.mjs"

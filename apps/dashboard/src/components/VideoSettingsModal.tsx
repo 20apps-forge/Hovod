@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { AssetDetail, AssetPublicSettings } from '../lib/types.js';
+import type { AssetDetail, AssetPublicSettings, AssetVisibility } from '../lib/types.js';
 import { api } from '../lib/api.js';
 import { Modal } from './Modal.js';
 import { RichTextEditor } from './RichTextEditor.js';
@@ -11,6 +11,17 @@ const DEFAULT_SETTINGS: AssetPublicSettings = {
   showChapters: true,
   showComments: true,
 };
+
+const SUGGESTED_CATEGORIES = [
+  'Technology',
+  'Tutorials',
+  'Education',
+  'Design',
+  'Gaming',
+  'Music',
+  'Entertainment',
+  'Documentary',
+];
 
 interface VideoSettingsModalProps {
   open: boolean;
@@ -32,9 +43,13 @@ export function VideoSettingsModal({ open, ...props }: VideoSettingsModalProps) 
 function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalProps, 'open'>) {
   const { t } = useT();
   const ps = asset.publicSettings ?? DEFAULT_SETTINGS;
+  const initialVisibility: AssetVisibility = asset.visibility ?? 'public';
+  const initialCategory = asset.category ?? '';
 
   const [title, setTitle] = useState(asset.title);
   const [description, setDescription] = useState(asset.description ?? '');
+  const [visibility, setVisibility] = useState<AssetVisibility>(initialVisibility);
+  const [category, setCategory] = useState(initialCategory);
   const [allowDownload, setAllowDownload] = useState(ps.allowDownload);
   const [showTranscript, setShowTranscript] = useState(ps.showTranscript);
   const [showChapters, setShowChapters] = useState(ps.showChapters);
@@ -42,9 +57,12 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const trimmedCategory = category.trim();
   const hasChanges =
     title !== asset.title ||
     description !== (asset.description ?? '') ||
+    visibility !== initialVisibility ||
+    trimmedCategory !== initialCategory ||
     allowDownload !== ps.allowDownload ||
     showTranscript !== ps.showTranscript ||
     showChapters !== ps.showChapters ||
@@ -58,6 +76,8 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
       const body: Record<string, unknown> = {};
       if (title !== asset.title) body.title = title;
       if (description !== (asset.description ?? '')) body.description = description;
+      if (visibility !== initialVisibility) body.visibility = visibility;
+      if (trimmedCategory !== initialCategory) body.category = trimmedCategory || null;
       if (
         allowDownload !== ps.allowDownload ||
         showTranscript !== ps.showTranscript ||
@@ -76,7 +96,13 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
       setError(err instanceof Error ? err.message : t.common.somethingWentWrong);
       setSaving(false);
     }
-  }, [hasChanges, saving, title, description, asset, allowDownload, showTranscript, showChapters, showComments, ps, onSaved, onClose, t]);
+  }, [hasChanges, saving, title, description, visibility, initialVisibility, trimmedCategory, initialCategory, asset, allowDownload, showTranscript, showChapters, showComments, ps, onSaved, onClose, t]);
+
+  const visibilityOptions: Array<{ value: AssetVisibility; label: string; desc: string }> = [
+    { value: 'public', label: t.videoSettings.visibilityPublic, desc: t.videoSettings.visibilityPublicDesc },
+    { value: 'unlisted', label: t.videoSettings.visibilityUnlisted, desc: t.videoSettings.visibilityUnlistedDesc },
+    { value: 'private', label: t.videoSettings.visibilityPrivate, desc: t.videoSettings.visibilityPrivateDesc },
+  ];
 
   return (
     <Modal title={t.videoSettings.title} onClose={onClose} dismissible={!saving}>
@@ -93,6 +119,50 @@ function VideoSettingsForm({ onClose, asset, onSaved }: Omit<VideoSettingsModalP
             onChange={(e) => setTitle(e.target.value)}
             className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
           />
+        </div>
+
+        {/* Category & Visibility */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-2" htmlFor="video-settings-visibility">
+              {t.videoSettings.visibilityLabel}
+            </label>
+            <select
+              id="video-settings-visibility"
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as AssetVisibility)}
+              className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 outline-none focus:border-zinc-500 transition-colors"
+            >
+              {visibilityOptions.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-zinc-900 text-zinc-200">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-zinc-500 mt-1">
+              {visibilityOptions.find((o) => o.value === visibility)?.desc}
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-400 mb-2" htmlFor="video-settings-category">
+              {t.videoSettings.categoryLabel}
+            </label>
+            <input
+              id="video-settings-category"
+              type="text"
+              maxLength={64}
+              list="streamdock-video-categories"
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              placeholder={t.videoSettings.categoryPlaceholder}
+              className="w-full h-9 px-3 text-sm bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-zinc-200 placeholder-zinc-500 outline-none focus:border-zinc-500 transition-colors"
+            />
+            <datalist id="streamdock-video-categories">
+              {SUGGESTED_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat} />
+              ))}
+            </datalist>
+          </div>
         </div>
 
         {/* Description */}

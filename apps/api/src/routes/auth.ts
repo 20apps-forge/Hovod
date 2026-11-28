@@ -5,8 +5,19 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { users, organizations, orgMembers, passwordResets, ID_LENGTH, ORG_ROLE, PLAN, TOKEN_TTL, type Plan } from '@hovod/db';
 import { db } from '../db.js';
-import { env, isCloud, appUrl, emailEnabled } from '../env.js';
-import { hashPassword, verifyPassword, signJwt } from '../services/cloud.js';
+import { env, isCloud, appUrl, adminUrl, emailEnabled, authMode, isDemoAuth, corsOrigins } from '../env.js';
+import { hashPassword, verifyPassword, signJwt, verifyJwt } from '../services/cloud.js';
+import {
+  DEMO_ACCOUNTS,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  getDemoAccountPassword,
+  isTrustedCookieRequest,
+  normalizeEmail,
+  readSessionCookie,
+  shouldUseSecureCookie,
+  type DemoAccountDescriptor,
+} from '../services/auth-session.js';
 import { invalidateTokenVersion } from '../middleware/auth.js';
 import { AppError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
@@ -14,18 +25,35 @@ import { getOrgEntitlement } from '../services/entitlements.js';
 import { getUsageSummary } from '../services/usage.js';
 import { sendEmail, passwordResetTemplate } from '../services/email.js';
 
+/** Precomputed scrypt hash used to keep login timing uniform when an email is unknown. */
+const DUMMY_PASSWORD_HASH = hashPassword('streamdock-constant-time-guard');
+
+const TRUSTED_COOKIE_HOSTS: readonly string[] = Array.from(
+  new Set(
+    [appUrl, adminUrl, ...corsOrigins]
+      .map((u) => {
+        try {
+          return new URL(u).host.toLowerCase();
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean),
+  ),
+);
+
 const signupBody = z.object({
-  email: z.string().email().max(255),
+  email: z.string().trim().email().max(255),
   password: z.string().min(8).max(128),
-  name: z.string().min(1).max(255),
-  orgName: z.string().min(1).max(255).optional(),
+  name: z.string().trim().min(1).max(255),
+  orgName: z.string().trim().min(1).max(255).optional(),
   /** Cloud only — which subscription the Checkout starts with. */
   plan: z.enum([PLAN.PRO, PLAN.BUSINESS]).optional(),
 });
 
 const loginBody = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(1).max(128),
 });
 
 /**
@@ -92,7 +120,7 @@ export async function createPasswordReset(userId: string): Promise<{ resetUrl: s
     tokenHash: hashToken(raw),
     expiresAt,
   });
-  return { resetUrl: `${appUrl}/reset-password/${raw}`, expiresAt };
+  return { resetUrl: `${adminUrl}/reset-password/${raw}`, expiresAt };
 }
 
 /** Public projection of an org for `/me` and org listings. */
@@ -126,10 +154,28 @@ export async function describeOrgForUser(orgId: string, role: string) {
   };
 }
 
+function setSessionCookie(
+  request: { headers: Record<string, string | string[] | undefined>; protocol: string },
+  reply: { header: (name: string, val: string) => unknown },
+  token: string,
+): void {
+  const secure = shouldUseSecureCookie(request.headers, request.protocol);
+  reply.header('Set-Cookie', buildSessionCookie(token, { secure }));
+}
+
+function clearSessionCookie(
+  request: { headers: Record<string, string | string[] | undefined>; protocol: string },
+  reply: { header: (name: string, val: string) => unknown },
+): void {
+  const secure = shouldUseSecureCookie(request.headers, request.protocol);
+  reply.header('Set-Cookie', buildClearSessionCookie({ secure }));
+}
+
 export async function authRoutes(app: FastifyInstance) {
   /* ─── Sign up ────────────────────────────────────────────── */
   app.post('/v1/auth/signup', { config: AUTH_RATE_LIMIT }, async (request, reply) => {
     const body = signupBody.parse(request.body);
+    const email = normalizeEmail(body.email);
 
     // Check if registration is enabled
     if (!env.REGISTRATION_ENABLED) {
@@ -138,7 +184,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     // Check if email domain is allowed
     if (env.REGISTRATION_ALLOWED_DOMAINS) {
-      const domain = body.email.split('@')[1]?.toLowerCase();
+      const domain = email.split('@')[1]?.toLowerCase();
       if (!domain || !env.REGISTRATION_ALLOWED_DOMAINS.includes(domain)) {
         throw new AppError(403, 'Registration is not allowed for this email domain');
       }
@@ -149,20 +195,20 @@ export async function authRoutes(app: FastifyInstance) {
     if (isCloud && !plan) throw new AppError(400, 'Choose a plan (pro or business) to sign up');
 
     // Check if email already exists
-    const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
+    const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (existing) throw new AppError(409, 'An account with this email already exists');
 
     const userId = nanoid(ID_LENGTH.USER);
     const orgId = nanoid(ID_LENGTH.ORG);
     const memberId = nanoid(ID_LENGTH.MEMBER);
     const orgName = body.orgName?.trim() || body.name;
-    const slug = await uniqueSlug(slugFromEmail(body.email));
+    const slug = await uniqueSlug(slugFromEmail(email));
 
     // User + org + owner membership are one unit of work.
     await db.transaction(async (tx) => {
       await tx.insert(users).values({
         id: userId,
-        email: body.email,
+        email,
         passwordHash: hashPassword(body.password),
         name: body.name,
       });
@@ -182,7 +228,14 @@ export async function authRoutes(app: FastifyInstance) {
     });
 
     const token = signJwt({ sub: userId, org: orgId, tv: 0 }, env.JWT_SECRET);
-    const base = { token, user: { id: userId, email: body.email, name: body.name }, org: { id: orgId, slug, name: orgName } };
+    setSessionCookie(request, reply, token);
+    const base = {
+      token,
+      authMode,
+      role: ORG_ROLE.OWNER,
+      user: { id: userId, email, name: body.name },
+      org: { id: orgId, slug, name: orgName, role: ORG_ROLE.OWNER },
+    };
 
     if (!isCloud) {
       reply.code(201);
@@ -194,7 +247,7 @@ export async function authRoutes(app: FastifyInstance) {
     const checkoutUrl = await startCheckout(
       { id: orgId, name: orgName, stripeCustomerId: null },
       plan!,
-      { email: body.email, name: body.name, userId },
+      { email, name: body.name, userId },
     );
 
     reply.code(201);
@@ -202,11 +255,15 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   /* ─── Log in ─────────────────────────────────────────────── */
-  app.post('/v1/auth/login', { config: AUTH_RATE_LIMIT }, async (request) => {
+  app.post('/v1/auth/login', { config: AUTH_RATE_LIMIT }, async (request, reply) => {
     const body = loginBody.parse(request.body);
+    const email = normalizeEmail(body.email);
 
-    const [user] = await db.select().from(users).where(eq(users.email, body.email)).limit(1);
-    if (!user || !verifyPassword(body.password, user.passwordHash)) {
+    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const valid = user
+      ? verifyPassword(body.password, user.passwordHash)
+      : (verifyPassword(body.password, DUMMY_PASSWORD_HASH), false);
+    if (!user || !valid) {
       throw new AppError(401, 'Invalid email or password');
     }
 
@@ -214,7 +271,7 @@ export async function authRoutes(app: FastifyInstance) {
     // tie-breaker — LIMIT 1 without an ORDER BY returned whatever InnoDB felt
     // like, so the same account could land in a different org between logins.
     const [membership] = await db
-      .select({ orgId: orgMembers.orgId })
+      .select({ orgId: orgMembers.orgId, role: orgMembers.role })
       .from(orgMembers)
       .innerJoin(organizations, eq(orgMembers.orgId, organizations.id))
       .where(eq(orgMembers.userId, user.id))
@@ -227,12 +284,107 @@ export async function authRoutes(app: FastifyInstance) {
       { sub: user.id, org: membership.orgId, tv: user.tokenVersion },
       env.JWT_SECRET,
     );
+    setSessionCookie(request, reply, token);
 
-    return { data: { token, user: { id: user.id, email: user.email, name: user.name } } };
+    return {
+      data: {
+        token,
+        authMode,
+        role: membership.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      },
+    };
   });
 
+  /* ─── Session restore from HttpOnly cookie (keeps Bearer JWT in JS memory only) ── */
+  app.post('/v1/auth/session', async (request, reply) => {
+    if (!isTrustedCookieRequest(request.headers, TRUSTED_COOKIE_HOSTS)) {
+      throw new AppError(403, 'Untrusted origin for session check');
+    }
+    const cookieToken = readSessionCookie(request.headers.cookie);
+    if (!cookieToken) {
+      return { data: { authenticated: false, token: null, authMode } };
+    }
+
+    let payload;
+    try {
+      payload = verifyJwt(cookieToken, env.JWT_SECRET);
+    } catch {
+      clearSessionCookie(request, reply);
+      return { data: { authenticated: false, token: null, authMode } };
+    }
+
+    const [user] = await db
+      .select({ id: users.id, email: users.email, name: users.name, tokenVersion: users.tokenVersion })
+      .from(users)
+      .where(eq(users.id, payload.sub))
+      .limit(1);
+    if (!user || user.tokenVersion !== payload.tv) {
+      clearSessionCookie(request, reply);
+      return { data: { authenticated: false, token: null, authMode } };
+    }
+
+    const [membership] = await db
+      .select({ role: orgMembers.role })
+      .from(orgMembers)
+      .where(and(eq(orgMembers.orgId, payload.org), eq(orgMembers.userId, user.id)))
+      .limit(1);
+    if (!membership) {
+      clearSessionCookie(request, reply);
+      return { data: { authenticated: false, token: null, authMode } };
+    }
+
+    return {
+      data: {
+        authenticated: true,
+        token: cookieToken,
+        authMode,
+        role: membership.role,
+        user: { id: user.id, email: user.email, name: user.name },
+      },
+    };
+  });
+
+  /* ─── Log out (clears HttpOnly session cookie) ───────────── */
+  app.post('/v1/auth/logout', async (request, reply) => {
+    if (!isTrustedCookieRequest(request.headers, TRUSTED_COOKIE_HOSTS)) {
+      throw new AppError(403, 'Untrusted origin for logout');
+    }
+    clearSessionCookie(request, reply);
+    return { data: { success: true } };
+  });
+
+  /* ─── Dev-only Demo Auth (never registered in production) ── */
+  if (isDemoAuth) {
+    const demoBody = z.object({ role: z.enum(['admin', 'user']) });
+
+    app.post('/v1/auth/demo-login', { config: AUTH_RATE_LIMIT }, async (request, reply) => {
+      const { role } = demoBody.parse(request.body);
+      const spec = DEMO_ACCOUNTS.find((a) => a.role === role);
+      if (!spec) throw new AppError(400, 'Unknown demo role');
+
+      const { demoOrg, user } = await ensureDemoAccountForSpec(spec);
+
+      const token = signJwt(
+        { sub: user.id, org: demoOrg.id, tv: user.tokenVersion },
+        env.JWT_SECRET,
+      );
+      setSessionCookie(request, reply, token);
+
+      return {
+        data: {
+          token,
+          authMode: 'demo',
+          role: spec.orgRole,
+          user: { id: user.id, email: user.email, name: user.name },
+          org: { id: demoOrg.id, name: demoOrg.name, slug: demoOrg.slug, role: spec.orgRole },
+        },
+      };
+    });
+  }
+
   /* ─── Switch organization ────────────────────────────────── */
-  app.post('/v1/auth/switch-org', async (request) => {
+  app.post('/v1/auth/switch-org', async (request, reply) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
 
     const { orgId } = z.object({ orgId: z.string().min(1).max(36) }).parse(request.body);
@@ -249,6 +401,7 @@ export async function authRoutes(app: FastifyInstance) {
       { sub: request.userId, org: orgId, tv: await tokenVersionOf(request.userId) },
       env.JWT_SECRET,
     );
+    setSessionCookie(request, reply, token);
 
     return { data: { token } };
   });
@@ -279,6 +432,7 @@ export async function authRoutes(app: FastifyInstance) {
         user: { id: user.id, email: user.email, name: user.name, emailVerified: !!user.emailVerifiedAt },
         org: described.org,
         cloud: isCloud,
+        authMode,
         limits: described.entitlement.limits,
         usage,
       },
@@ -291,7 +445,7 @@ export async function authRoutes(app: FastifyInstance) {
     newPassword: z.string().min(8).max(128),
   });
 
-  app.post('/v1/auth/change-password', { config: AUTH_RATE_LIMIT }, async (request) => {
+  app.post('/v1/auth/change-password', { config: AUTH_RATE_LIMIT }, async (request, reply) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
     const body = changePasswordBody.parse(request.body);
 
@@ -309,34 +463,37 @@ export async function authRoutes(app: FastifyInstance) {
       { sub: user.id, org: request.orgId!, tv: nextVersion },
       env.JWT_SECRET,
     );
+    setSessionCookie(request, reply, token);
 
     return { data: { success: true, token } };
   });
 
   /* ─── Sign out everywhere ──────────────────────────────── */
-  app.post('/v1/auth/logout-all', async (request) => {
+  app.post('/v1/auth/logout-all', async (request, reply) => {
     if (!request.userId) throw new AppError(401, 'Authentication required');
 
     const nextVersion = await bumpTokenVersion(request.userId);
     const token = signJwt({ sub: request.userId, org: request.orgId!, tv: nextVersion }, env.JWT_SECRET);
+    setSessionCookie(request, reply, token);
 
     return { data: { success: true, token } };
   });
 
   /* ─── Forgot password (public, always 200) ─────────────── */
-  const forgotBody = z.object({ email: z.string().email().max(255) });
+  const forgotBody = z.object({ email: z.string().trim().email().max(255) });
 
   app.post('/v1/auth/forgot-password', { config: SENSITIVE_AUTH_RATE_LIMIT }, async (request) => {
     const body = forgotBody.parse(request.body);
+    const email = normalizeEmail(body.email);
 
-    const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
+    const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (user) {
       const { resetUrl, expiresAt } = await createPasswordReset(user.id);
       if (emailEnabled) {
-        await sendEmail({ to: body.email, ...passwordResetTemplate({ resetUrl, expiresAt }) });
+        await sendEmail({ to: email, ...passwordResetTemplate({ resetUrl, expiresAt }) });
       } else {
         // Self-host without email: the operator issues the link from the CLI.
-        request.log.warn({ email: body.email }, 'password reset requested but email is not configured — use `hovod-cli reset-password <email>`');
+        request.log.warn({ email }, 'password reset requested but email is not configured — use `hovod-cli reset-password <email>`');
       }
     }
 
@@ -350,7 +507,7 @@ export async function authRoutes(app: FastifyInstance) {
     password: z.string().min(8).max(128),
   });
 
-  app.post('/v1/auth/reset-password', { config: SENSITIVE_AUTH_RATE_LIMIT }, async (request) => {
+  app.post('/v1/auth/reset-password', { config: SENSITIVE_AUTH_RATE_LIMIT }, async (request, reply) => {
     const body = resetBody.parse(request.body);
 
     const [reset] = await db.select()
@@ -378,6 +535,7 @@ export async function authRoutes(app: FastifyInstance) {
     const token = membership
       ? signJwt({ sub: reset.userId, org: membership.orgId, tv: nextVersion }, env.JWT_SECRET)
       : null;
+    if (token) setSessionCookie(request, reply, token);
 
     return { data: { success: true, token } };
   });
@@ -407,4 +565,115 @@ export async function bumpTokenVersion(
     .where(eq(users.id, userId));
   invalidateTokenVersion(userId);
   return tokenVersionOf(userId);
+}
+
+/* ─── Dev-only demo seeding (strictly guarded on isDemoAuth) ── */
+
+async function ensureDemoAccountForSpec(spec: DemoAccountDescriptor) {
+  if (!isDemoAuth) {
+    throw new Error('Demo account seeding is disabled in production mode');
+  }
+  const password = getDemoAccountPassword(spec.role, authMode);
+  if (!password) {
+    throw new Error('Demo credentials are unavailable outside dev/demo mode');
+  }
+  const adminSpec = DEMO_ACCOUNTS.find((a) => a.role === 'admin')!;
+  const adminPassword = getDemoAccountPassword('admin', authMode)!;
+
+  let [demoOrg] = await db
+    .select({ id: organizations.id, name: organizations.name, slug: organizations.slug })
+    .from(organizations)
+    .where(eq(organizations.slug, spec.orgSlug))
+    .limit(1);
+
+  if (!demoOrg) {
+    let [adminUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, adminSpec.email))
+      .limit(1);
+
+    const newOrgId = nanoid(ID_LENGTH.ORG);
+    await db.transaction(async (tx) => {
+      if (!adminUser) {
+        const adminId = nanoid(ID_LENGTH.USER);
+        await tx.insert(users).values({
+          id: adminId,
+          email: adminSpec.email,
+          passwordHash: hashPassword(adminPassword),
+          name: adminSpec.name,
+        });
+        adminUser = { id: adminId };
+      }
+      await tx.insert(organizations).values({
+        id: newOrgId,
+        name: spec.orgName,
+        slug: spec.orgSlug,
+        ownerId: adminUser.id,
+        plan: null,
+      });
+      await tx.insert(orgMembers).values({
+        id: nanoid(ID_LENGTH.MEMBER),
+        orgId: newOrgId,
+        userId: adminUser.id,
+        role: ORG_ROLE.OWNER,
+      });
+    });
+
+    demoOrg = { id: newOrgId, name: spec.orgName, slug: spec.orgSlug };
+  }
+
+  let [user] = await db
+    .select({ id: users.id, email: users.email, name: users.name, tokenVersion: users.tokenVersion })
+    .from(users)
+    .where(eq(users.email, spec.email))
+    .limit(1);
+
+  if (!user) {
+    const userId = nanoid(ID_LENGTH.USER);
+    await db.transaction(async (tx) => {
+      await tx.insert(users).values({
+        id: userId,
+        email: spec.email,
+        passwordHash: hashPassword(password),
+        name: spec.name,
+      });
+      await tx.insert(orgMembers).values({
+        id: nanoid(ID_LENGTH.MEMBER),
+        orgId: demoOrg!.id,
+        userId,
+        role: spec.orgRole,
+      });
+    });
+    user = { id: userId, email: spec.email, name: spec.name, tokenVersion: 0 };
+  } else {
+    // Keep dev-session password in sync across dev restarts when using persistent local DB
+    await db
+      .update(users)
+      .set({ passwordHash: hashPassword(password) })
+      .where(eq(users.id, user.id));
+
+    const [existingMembership] = await db
+      .select({ id: orgMembers.id })
+      .from(orgMembers)
+      .where(and(eq(orgMembers.orgId, demoOrg.id), eq(orgMembers.userId, user.id)))
+      .limit(1);
+    if (!existingMembership) {
+      await db.insert(orgMembers).values({
+        id: nanoid(ID_LENGTH.MEMBER),
+        orgId: demoOrg.id,
+        userId: user.id,
+        role: spec.orgRole,
+      });
+    }
+  }
+
+  return { demoOrg, user };
+}
+
+export async function ensureDemoAccounts(): Promise<void> {
+  if (!isDemoAuth) return;
+  for (const spec of DEMO_ACCOUNTS) {
+    await ensureDemoAccountForSpec(spec);
+  }
 }

@@ -4,6 +4,8 @@ export const assets = mysqlTable('assets', {
   id: varchar('id', { length: 36 }).primaryKey(),
   orgId: varchar('org_id', { length: 36 }).notNull(),
   status: varchar('status', { length: 32 }).notNull().default('created'),
+  visibility: varchar('visibility', { length: 16 }).notNull().default('public'),
+  category: varchar('category', { length: 64 }),
   sourceType: varchar('source_type', { length: 32 }).notNull().default('upload'),
   sourceKey: varchar('source_key', { length: 512 }),
   sourceUrl: varchar('source_url', { length: 2048 }),
@@ -23,6 +25,7 @@ export const assets = mysqlTable('assets', {
 }, (table) => ({
   statusIdx: index('idx_assets_status').on(table.status),
   orgIdIdx: index('idx_assets_org_id').on(table.orgId),
+  publicCatalogIdx: index('idx_assets_public_catalog').on(table.status, table.visibility, table.createdAt),
 }));
 
 export const renditions = mysqlTable('renditions', {

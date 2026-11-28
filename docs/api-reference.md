@@ -84,7 +84,7 @@ A key past its `expiresAt` answers `401`. Keys are revoked automatically when th
 
 ### Public endpoints (no credential)
 
-`GET /health/*`, `GET /v1/config`, `GET /v1/settings/public`, everything under `/v1/playback/`, `POST /v1/analytics/events`, `POST /v1/auth/{signup,login,forgot-password,reset-password}`, `POST /v1/billing/webhook`, and everything under `/v1/invitations/`.
+`GET /health/*`, `GET /v1/config`, `GET /v1/settings/public`, everything under `/v1/public/`, everything under `/v1/playback/`, `POST /v1/analytics/events`, `POST /v1/auth/{signup,login,forgot-password,reset-password}`, `POST /v1/billing/webhook`, and everything under `/v1/invitations/`.
 
 ### Rate limits
 
@@ -160,7 +160,19 @@ In cloud mode the response also carries `checkoutUrl`: the organization stays `p
 
 ### `POST /v1/auth/login`
 
-`{ email, password }` → `{ data: { token, user } }`. The token targets the most recently joined organization. `401` on bad credentials.
+`{ email, password }` → `{ data: { token, authMode, role, user } }`. Also sets the `HttpOnly` `streamdock_session` cookie. The token targets the most recently joined organization. `401` on bad credentials.
+
+### `POST /v1/auth/session`
+
+Restores an in-memory session from the `HttpOnly` session cookie (requires trusted Origin or `X-Requested-With: streamdock-dashboard`). Returns `{ data: { authenticated, token, authMode, role?, user? } }`.
+
+### `POST /v1/auth/logout`
+
+Clears the `HttpOnly` session cookie → `{ data: { success: true } }`.
+
+### `POST /v1/auth/demo-login`
+
+Dev/demo mode only (`NODE_ENV !== 'production'`, omitted in production). `{ role: "admin" | "user" }` → issues a signed JWT and session cookie for the local demo account.
 
 ### `GET /v1/auth/me`
 
@@ -394,14 +406,18 @@ The asset with its `renditions` (each with `quality`, real probed `width`/`heigh
 
 ### `PATCH /v1/assets/:id` — update
 
-`{ title?, description?, publicSettings?, metadata? }`. `publicSettings` toggles what the public pages expose:
+`{ title?, description?, visibility?, category?, publicSettings?, metadata? }`.
+
+- `visibility`: `'public'` (default, listed in the public catalog), `'unlisted'` (playable via direct link/embed, excluded from catalog listing), or `'private'` (organization members only).
+- `category`: optional category label (`≤ 64` chars, or `null` to clear).
+- `publicSettings`: toggles what the public pages expose:
 
 | Key | Default | Effect |
 |-----|---------|--------|
 | `allowDownload` | `false` | Enables `GET /v1/playback/:playbackId/download` |
 | `showTranscript` | `true` | Transcript panel on the watch page |
 | `showChapters` | `true` | Chapter list |
-| `showComments` | `true` | Comment section |
+| `showComments` | `true` | Comment section (`POST` returns `403` when `false`) |
 
 `400` when the body changes nothing.
 
@@ -576,13 +592,39 @@ This endpoint does **not** count a view. Views come exclusively from the player'
 
 ---
 
+## Public catalog
+
+### `GET /v1/public/videos`
+
+**Public.** Keyset- or rank-paginated catalog of ready videos with `visibility = 'public'`.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | — | Substring search across title, description, and category |
+| `category` | string | — | Category name or slug |
+| `quality` | string | `all` | `all`, `4k`, `1080p`, `720p`, `480p`, `360p` |
+| `duration` | string | `all` | `all`, `short` (`≤ 5m`), `medium` (`5–20m`), `long` (`> 20m`) |
+| `sort` | string | `newest` | `newest`, `popular`, `top` |
+| `limit` | number | `24` | 1–60 |
+| `cursor` | string | — | Opaque `nextCursor` from the previous page |
+
+### `GET /v1/public/videos/:playbackId/related`
+
+**Public.** Returns up to 24 (default `8`, via `?limit=`) related `public` + `ready` videos matching category/title similarity. Returns `404` for unknown or `private` playback ids.
+
+### `GET /v1/public/categories`
+
+**Public.** Active categories across `public` + `ready` videos: `{ data: [{ slug, name, count }] }`.
+
+---
+
 ## Comments & reactions
 
-All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready`. Whether the UI shows them is controlled per asset by `publicSettings.showComments`.
+All four endpoints are public and resolve the asset from the playback id; they only work when the asset is `ready` and not `private`. Whether comments are accepted is enforced server-side via `publicSettings.showComments` (`403` when `false`).
 
 ### `POST /v1/playback/:playbackId/comments`
 
-`{ authorName, authorEmail, body, timestampSec? }` — `body` ≤ 2000 characters, `timestampSec` pins the comment to a moment in the video. The email is never returned: responses carry an `emailHash` (Gravatar-compatible MD5) instead.
+`{ authorName, authorEmail, body, timestampSec? }` — `body` ≤ 2000 characters, `timestampSec` pins the comment to a moment in the video. Returns `403` if `publicSettings.showComments` is `false`. The email is never returned: responses carry an `emailHash` (Gravatar-compatible MD5) instead.
 
 ```json
 { "data": { "id": "c1…", "authorName": "Ada", "emailHash": "0bc83cb5…",

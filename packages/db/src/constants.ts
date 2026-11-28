@@ -11,6 +11,15 @@ export const ASSET_STATUS = {
 
 export type AssetStatus = (typeof ASSET_STATUS)[keyof typeof ASSET_STATUS];
 
+/** Public catalog visibility modes for assets */
+export const ASSET_VISIBILITY = {
+  PUBLIC: 'public',
+  UNLISTED: 'unlisted',
+  PRIVATE: 'private',
+} as const;
+
+export type AssetVisibility = (typeof ASSET_VISIBILITY)[keyof typeof ASSET_VISIBILITY];
+
 /** Source type for assets */
 export const SOURCE_TYPE = {
   UPLOAD: 'upload',

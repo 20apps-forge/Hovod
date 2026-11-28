@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AssetDetail } from '../lib/types.js';
 import type { Translations } from '../lib/i18n/types.js';
 import { api } from '../lib/api.js';
+import { getPublicPortalOrigin } from '../lib/auth.js';
 import { formatDuration, formatFileSize, estimateRenditionSize } from '../lib/helpers.js';
 import { normalizeCustomMetadata } from '../lib/metadata.js';
 import { StatusBadge } from '../components/StatusBadge.js';
@@ -220,7 +221,7 @@ export function VideoDetailPage() {
               {/* Split button: View page (primary) + Copy link */}
               <div className="flex items-center rounded-lg overflow-hidden">
                 <a
-                  href={`/watch/${asset.playbackId}`}
+                  href={`${getPublicPortalOrigin()}/watch/${asset.playbackId}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="h-8 px-3 text-xs font-medium bg-accent-600 text-white hover:bg-accent-500 transition-colors flex items-center gap-1.5"
@@ -235,7 +236,7 @@ export function VideoDetailPage() {
                 <div className="w-px h-8 bg-accent-700" />
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(`${window.location.origin}/watch/${asset.playbackId}`);
+                    navigator.clipboard.writeText(`${getPublicPortalOrigin()}/watch/${asset.playbackId}`);
                     setLinkCopied(true);
                     setTimeout(() => setLinkCopied(false), 2000);
                   }}

@@ -185,7 +185,10 @@ Dashboard + API: **http://localhost:3002** | MinIO console: http://localhost:900
 | **Portainer** | Create stack from compose |
 | **Railway** | Deploy from Docker image |
 
-Mount a persistent volume at `/data`, set the S3 variables, and set `APP_URL` to the public URL. That is all the platform needs to know.
+Mount a persistent volume at `/data`, set the S3 variables, and set `APP_URL` to your public streaming domain (`https://stream.example.com`).
+
+- **Single-domain default**: Users Portal runs on `/` and Admin Panel runs on `/admin/`.
+- **Coolify separate-domain mode**: Assign a second domain in Coolify and set `ADMIN_URL=https://admin.example.com`. Admin Panel moves to `https://admin.example.com/` and `{MainURL}/admin/` returns strict `404`.
 
 ---
 
@@ -415,9 +418,10 @@ S3_FORCE_PATH_STYLE=true
 ```
 hovod/
 ├── apps/
-│   ├── api/                  # Fastify REST API (also serves the built dashboard)
+│   ├── api/                  # Fastify REST API (serves Users Portal, Admin, and /embed)
 │   ├── worker/               # FFmpeg transcode + AI worker
-│   └── dashboard/            # React SPA + standalone /embed bundle
+│   ├── dashboard/            # Admin Panel SPA + standalone /embed bundle
+│   └── user/                 # Public Users Streaming Portal SPA + PWA
 ├── packages/
 │   └── db/                   # Drizzle schemas, constants, migrations + runner
 │       └── migrations/       # 0001_baseline.sql, 0002_…, applied at boot
@@ -442,9 +446,10 @@ cp .env.example .env
 docker compose up -d mysql redis minio minio-init
 
 npm run build -w @hovod/db        # shared package first — api and worker depend on it
-npm run dev -w @hovod/api         # API on :3000
+npm run dev -w @hovod/api         # API + static SPAs on :3000
 npm run dev -w @hovod/worker      # Worker
-npm run dev -w @hovod/dashboard   # Dashboard on :3001
+npm run dev -w @hovod/dashboard   # Admin Dashboard on :3001
+npm run dev -w @hovod/user        # Users Streaming Portal on :3002
 ```
 
 <details>

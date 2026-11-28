@@ -69,7 +69,8 @@ The image is built from the `Dockerfile` at the repository root and contains:
 | Component | Details |
 |-----------|---------|
 | Node.js 22 | API, worker (production dependencies only, no npm at runtime) |
-| Dashboard | Pre-built SPA served by the API on the same port (`@fastify/static`) |
+| Dashboard | Pre-built Admin SPA (`apps/dashboard`) served by the API at `/admin/` or `ADMIN_URL` (`@fastify/static`) |
+| Users Portal | Pre-built public streaming PWA (`apps/user`) served by the API at `/` (`@fastify/static`) |
 | FFmpeg | Debian package (transcoding, thumbnails) |
 | MariaDB 10.11 | Embedded database, used unless `DATABASE_URL` is set |
 | Redis 7 | Embedded queue, used unless `REDIS_URL` is set |
@@ -613,9 +614,23 @@ Embedded MariaDB and Redis listen on `127.0.0.1` only (never exposed).
 | 127.0.0.1:6379 | Redis |
 | 127.0.0.1:9000 / 9001 | MinIO S3 API / console |
 
-### Reverse proxy
+### Reverse proxy & Coolify Dual-Portal Routing
 
-Put nginx, Caddy or Traefik in front of port 3000 for TLS. Direct uploads can be large: raise the proxy's body size limit (`client_max_body_size 0;` in nginx) or use pre-signed S3 uploads. Set `DASHBOARD_URL` to the public URL so embed/share links are correct.
+Put nginx, Caddy or Traefik (Coolify default) in front of port 3000 for TLS. Direct uploads can be large: raise the proxy's body size limit (`client_max_body_size 0;` in nginx) or use pre-signed S3 uploads.
+
+StreamDock serves **both** portals from the same API process (`PORT=3000`) backed by one database:
+
+1. **Single-Domain Mode (`ADMIN_URL` unset — default)**:
+   - Set `APP_URL=https://stream.example.com`
+   - Users Public Streaming Portal + PWA: `https://stream.example.com/`
+   - Admin Dashboard: `https://stream.example.com/admin/`
+   - Standalone Embed Player: `https://stream.example.com/embed/:playbackId`
+
+2. **Coolify / Reverse-Proxy Separate-Domain Mode (`ADMIN_URL` set)**:
+   - Assign **two domains** to the same StreamDock container in Coolify (`https://stream.example.com` and `https://admin.example.com`).
+   - Set both `APP_URL=https://stream.example.com` and `ADMIN_URL=https://admin.example.com`.
+   - On `stream.example.com`: `/` serves the Users Streaming Portal, `/embed/*` serves the Embed Player, and `/admin`, `/admin/*`, `/_admin/*` strictly return **`404 Not Found`**.
+   - On `admin.example.com`: `/` serves the Admin Dashboard directly (matched via `Host` or Coolify/Traefik `X-Forwarded-Host`), while cookies, password resets, invitations, and billing return URLs bind to `ADMIN_URL`.
 
 ---
 

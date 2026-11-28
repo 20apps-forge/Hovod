@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq } from 'drizzle-orm';
-import { assets, aiJobs, ASSET_STATUS, S3_PATHS } from '@hovod/db';
+import { assets, aiJobs, ASSET_STATUS, ASSET_VISIBILITY, S3_PATHS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
 import { NotFoundError } from '../middleware/error-handler.js';
+import { resolveViewerCanEditAsset } from './playback.js';
 
 export async function aiRoutes(app: FastifyInstance) {
   /** Public AI data for a playback ID */
@@ -17,6 +18,9 @@ export async function aiRoutes(app: FastifyInstance) {
       .limit(1);
 
     if (!asset) throw new NotFoundError('Playback not found');
+    if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+      throw new NotFoundError('Playback not found');
+    }
 
     // Newest first: re-processing an asset inserts another ai_jobs row, and an
     // unordered LIMIT 1 would keep serving the previous run's statuses.

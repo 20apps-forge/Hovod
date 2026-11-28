@@ -18,7 +18,7 @@ import {
 } from '@hovod/db';
 import { db } from '../db.js';
 import { generateApiKey, signJwt, API_KEY_SCOPES } from '../services/cloud.js';
-import { env, apiKeySecret, isCloud, appUrl } from '../env.js';
+import { env, apiKeySecret, isCloud, adminUrl } from '../env.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { startCheckout } from '../services/billing.js';
 import { getOrgEntitlement, LimitError } from '../services/entitlements.js';
@@ -408,7 +408,7 @@ export async function orgRoutes(app: FastifyInstance) {
       expiresAt,
     });
 
-    const inviteUrl = `${appUrl}/invite/${raw}`;
+    const inviteUrl = `${adminUrl}/invite/${raw}`;
 
     const [[org], [inviter]] = await Promise.all([
       db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId)).limit(1),

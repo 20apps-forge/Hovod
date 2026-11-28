@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { generateEphemeralSecret, resolveAuthMode, type AuthMode } from './services/auth-session.js';
+import { extractRequestHost, matchesHostUrl, parseAdminUrlConfig } from './services/portal-routing.js';
 
 const bool = (defaultValue: 'true' | 'false') =>
   z.string().default(defaultValue).transform((v) => v === 'true' || v === '1');
@@ -14,30 +16,42 @@ const CLOUD_REQUIRED = [
   'EMAIL_FROM',
 ] as const;
 
+/** Infrastructure variables required whenever `NODE_ENV=production`. */
+const PRODUCTION_REQUIRED = [
+  'DATABASE_URL',
+  'REDIS_URL',
+  'S3_ENDPOINT',
+  'S3_BUCKET',
+  'S3_ACCESS_KEY_ID',
+  'S3_SECRET_ACCESS_KEY',
+] as const;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
-  DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().default('redis://redis:6379'),
-  S3_ENDPOINT: z.string().min(1),
-  S3_REGION: z.string().min(1),
-  S3_BUCKET: z.string().min(1),
-  S3_ACCESS_KEY_ID: z.string().min(1),
-  S3_SECRET_ACCESS_KEY: z.string().min(1),
+  DATABASE_URL: z.string().default(''),
+  REDIS_URL: z.string().default(''),
+  S3_ENDPOINT: z.string().default(''),
+  S3_REGION: z.string().default('us-east-1'),
+  S3_BUCKET: z.string().default('hovod'),
+  S3_ACCESS_KEY_ID: z.string().default(''),
+  S3_SECRET_ACCESS_KEY: z.string().default(''),
   S3_FORCE_PATH_STYLE: z.string().default('true').transform((v) => v === 'true'),
-  S3_PUBLIC_BASE_URL: z.string().url(),
-  /** Public base URL of the dashboard/API (embed links, emails, Stripe return URLs). */
+  S3_PUBLIC_BASE_URL: z.string().default('/local-storage'),
+  /** Public base URL of the public portal/API (embed links, watch links). */
   APP_URL: z.string().url().optional(),
+  /** Optional dedicated URL for the Admin Dashboard (e.g. Coolify separate subdomain). */
+  ADMIN_URL: z.string().url().optional(),
   /** @deprecated alias of APP_URL, honoured when APP_URL is unset. */
   DASHBOARD_URL: z.string().url().optional(),
   CORS_ORIGIN: z.string().default('*'),
   /** CSP `frame-ancestors` for the embeddable pages (`/embed`, `/watch`). */
   EMBED_FRAME_ANCESTORS: z.string().default('*'),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
-  UPLOAD_DIR: z.string().default('/data/uploads'),
+  UPLOAD_DIR: z.string().default('/tmp/hovod/uploads'),
 
-  /* ─── Auth (required) ─────────────────────────────────── */
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET is required and must be at least 32 characters'),
+  /* ─── Auth (strictly required in production; ephemeral key in dev/demo) ─── */
+  JWT_SECRET: z.string().optional(),
   /**
    * Pepper for API-key hashes. Optional: when unset the API falls back to
    * JWT_SECRET so keys issued before this variable existed keep working.
@@ -87,6 +101,33 @@ const envSchema = z.object({
   LLM_PROVIDER: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
 }).superRefine((values, ctx) => {
+  const isProd = values.NODE_ENV === 'production';
+  const jwtSecret = values.JWT_SECRET?.trim() ?? '';
+
+  if (isProd) {
+    if (jwtSecret.length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_SECRET'],
+        message: 'Production mode requires JWT_SECRET (at least 32 characters) in environment variables',
+      });
+    }
+    const missingProd = PRODUCTION_REQUIRED.filter((key) => values[key].trim().length === 0);
+    if (missingProd.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [missingProd[0]],
+        message: `Production mode requires real backend infrastructure (${missingProd.join(', ')})`,
+      });
+    }
+  } else if (jwtSecret.length > 0 && jwtSecret.length < 32) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['JWT_SECRET'],
+      message: 'JWT_SECRET must be at least 32 characters when provided',
+    });
+  }
+
   // Cloud mode is all-or-nothing: refuse to boot half-configured rather than
   // discover a missing Stripe price on the first signup.
   if (values.HOVOD_CLOUD) {
@@ -109,7 +150,24 @@ const envSchema = z.object({
   }
 });
 
-export const env = envSchema.parse(process.env);
+export function parseApiEnv(rawEnv: Record<string, string | undefined>) {
+  const parsed = envSchema.parse(rawEnv);
+  const jwtSecret = parsed.JWT_SECRET?.trim() || generateEphemeralSecret();
+  return {
+    ...parsed,
+    JWT_SECRET: jwtSecret,
+  };
+}
+
+export const env = parseApiEnv(process.env);
+
+export const isProduction = env.NODE_ENV === 'production';
+export const authMode: AuthMode = resolveAuthMode(env.NODE_ENV);
+export const isDemoAuth = authMode === 'demo';
+
+export const hasExternalDb = env.DATABASE_URL.trim().length > 0;
+export const hasExternalRedis = env.REDIS_URL.trim().length > 0;
+export const hasExternalS3 = env.S3_ENDPOINT.trim().length > 0;
 
 /** Paid-only cloud mode (`HOVOD_CLOUD=true`). Self-host is unlimited and never touches Stripe. */
 export const isCloud = env.HOVOD_CLOUD;
@@ -119,6 +177,23 @@ export const isCloud = env.HOVOD_CLOUD;
  * `APP_URL` → legacy `DASHBOARD_URL` → the API's own default port.
  */
 export const appUrl = (env.APP_URL ?? env.DASHBOARD_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+
+/** Whether an explicit public APP_URL (or legacy DASHBOARD_URL) was configured. */
+export const explicitPublicAppUrl = (env.APP_URL ?? env.DASHBOARD_URL)?.replace(/\/+$/, '') ?? null;
+
+const adminRouting = parseAdminUrlConfig(appUrl, env.ADMIN_URL);
+
+/** Canonical URL of the Admin Dashboard (dedicated `ADMIN_URL` when set, otherwise `${appUrl}/admin`). */
+export const adminUrl = adminRouting.adminUrl;
+
+/** True when `ADMIN_URL` is configured to isolate Admin on a dedicated domain/subdomain. */
+export const isDedicatedAdminDomain = adminRouting.isDedicatedAdminDomain;
+
+/** True when incoming request headers target the configured `ADMIN_URL` host. */
+export function isAdminRequestHost(headers: Record<string, string | string[] | undefined>): boolean {
+  if (!isDedicatedAdminDomain) return false;
+  return matchesHostUrl(extractRequestHost(headers), adminUrl);
+}
 
 /** Transactional email can be sent (Resend configured). */
 export const emailEnabled = !!(env.RESEND_API_KEY && env.EMAIL_FROM);

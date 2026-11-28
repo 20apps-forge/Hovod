@@ -1,14 +1,28 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { assets, aiJobs, settings, ASSET_STATUS, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
+import { assets, aiJobs, settings, ASSET_STATUS, ASSET_VISIBILITY, S3_PATHS, DEFAULT_SETTINGS } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { s3PublicClient } from '../s3.js';
+import { s3PublicClient, getPresignedUrl } from '../s3.js';
 import { AppError, NotFoundError } from '../middleware/error-handler.js';
 import { findAssetOrFail, getPlaybackUrls, getThumbnailUrl } from '../services/asset.js';
 import { verifyJwt } from '../services/cloud.js';
+import { readSessionCookie } from '../services/auth-session.js';
+
+export function resolveViewerCanEditAsset(request: FastifyRequest, assetOrgId: string): boolean {
+  const bearer = request.headers.authorization?.startsWith('Bearer ')
+    ? request.headers.authorization.slice(7)
+    : undefined;
+  const token = bearer || readSessionCookie(request.headers.cookie);
+  if (!token) return false;
+  try {
+    const payload = verifyJwt(token, env.JWT_SECRET);
+    return assetOrgId === payload.org;
+  } catch {
+    return false;
+  }
+}
 
 export async function playbackRoutes(app: FastifyInstance) {
   /* Get playback info for an asset */
@@ -30,22 +44,15 @@ export async function playbackRoutes(app: FastifyInstance) {
 
     if (!asset) throw new NotFoundError('Playback not found');
 
+    const canEdit = resolveViewerCanEditAsset(request, asset.orgId);
+    if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !canEdit) {
+      throw new NotFoundError('Playback not found');
+    }
+
     // Views are counted exclusively from the player's own `view_start` event
     // (a metadata fetch is not a view — counting it here doubled every number).
 
     const playbackUrls = getPlaybackUrls(asset.id, asset.playbackId);
-
-    // Determine if the viewer can edit this asset (requires valid JWT for the same org)
-    let canEdit = false;
-    const bearer = request.headers.authorization?.startsWith('Bearer ')
-      ? request.headers.authorization.slice(7)
-      : undefined;
-    if (bearer) {
-      try {
-        const payload = verifyJwt(bearer, env.JWT_SECRET);
-        canEdit = asset.orgId === payload.org;
-      } catch { /* invalid token — read-only */ }
-    }
 
     // Attach AI data if available
     // Newest first: re-processing an asset inserts another ai_jobs row, and an
@@ -74,6 +81,8 @@ export async function playbackRoutes(app: FastifyInstance) {
         thumbnailUrl: getThumbnailUrl(asset.id, asset.status, asset.customThumbnailKey),
         title: asset.title,
         description: asset.description ?? null,
+        visibility: asset.visibility,
+        category: asset.category ?? null,
         durationSec: asset.durationSec,
         canEdit,
         publicSettings,
@@ -104,6 +113,11 @@ export async function playbackRoutes(app: FastifyInstance) {
 
     if (!asset) throw new NotFoundError('Playback not found');
 
+    const canEdit = resolveViewerCanEditAsset(request, asset.orgId);
+    if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !canEdit) {
+      throw new NotFoundError('Playback not found');
+    }
+
     const ps = asset.publicSettings as Record<string, boolean> | null;
     if (!ps?.allowDownload) throw new AppError(403, 'Download is not enabled for this video');
     if (!asset.sourceKey) throw new NotFoundError('No source file available');
@@ -114,7 +128,7 @@ export async function playbackRoutes(app: FastifyInstance) {
       ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}.mp4"`,
     });
 
-    const downloadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: 3600 });
+    const downloadUrl = await getPresignedUrl(s3PublicClient, command, { expiresIn: 3600 });
     return { data: { downloadUrl } };
   });
 }

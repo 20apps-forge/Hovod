@@ -1,4 +1,4 @@
-import { env, emailEnabled, appUrl } from '../env.js';
+import { env, emailEnabled, adminUrl } from '../env.js';
 
 /**
  * Transactional email through the Resend REST API (plain `fetch`, no SDK).
@@ -89,7 +89,7 @@ function layout(title: string, paragraphs: string[], cta?: { label: string; url:
 <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;border:1px solid #e5e7eb">
 <h1 style="margin:0 0 20px;font-size:20px">${escapeHtml(title)}</h1>
 ${body}${button}
-<p style="margin:24px 0 0;font-size:12px;color:#9ca3af">${footer ? escapeHtml(footer) : 'Hovod — video hosting made simple.'}</p>
+<p style="margin:24px 0 0;font-size:12px;color:#9ca3af">${footer ? escapeHtml(footer) : 'StreamDock — video hosting made simple.'}</p>
 </div></body></html>`;
 }
 
@@ -97,31 +97,31 @@ export interface Template extends Omit<EmailMessage, 'to'> {}
 
 export function invitationTemplate(opts: { orgName: string; inviterName: string | null; role: string; inviteUrl: string; expiresAt: Date }): Template {
   const who = opts.inviterName ? `${escapeHtml(opts.inviterName)} invited you` : 'You have been invited';
-  const subject = `You're invited to join ${opts.orgName} on Hovod`;
+  const subject = `You're invited to join ${opts.orgName} on StreamDock`;
   return {
     subject,
     html: layout(subject, [
       `${who} to join <strong>${escapeHtml(opts.orgName)}</strong> as ${escapeHtml(opts.role)}.`,
       `This invitation expires on ${formatDate(opts.expiresAt)}.`,
     ], { label: 'Accept invitation', url: opts.inviteUrl }, 'If you were not expecting this invitation you can ignore this email.'),
-    text: `${opts.inviterName ? `${opts.inviterName} invited you` : 'You have been invited'} to join ${opts.orgName} on Hovod as ${opts.role}.\n\nAccept: ${opts.inviteUrl}\n\nThis invitation expires on ${formatDate(opts.expiresAt)}.`,
+    text: `${opts.inviterName ? `${opts.inviterName} invited you` : 'You have been invited'} to join ${opts.orgName} on StreamDock as ${opts.role}.\n\nAccept: ${opts.inviteUrl}\n\nThis invitation expires on ${formatDate(opts.expiresAt)}.`,
   };
 }
 
 export function passwordResetTemplate(opts: { resetUrl: string; expiresAt: Date }): Template {
-  const subject = 'Reset your Hovod password';
+  const subject = 'Reset your StreamDock password';
   return {
     subject,
     html: layout(subject, [
-      'Someone asked to reset the password of your Hovod account. Click the button below to choose a new one.',
+      'Someone asked to reset the password of your StreamDock account. Click the button below to choose a new one.',
       'The link is valid for one hour and can be used once.',
     ], { label: 'Reset password', url: opts.resetUrl }, 'If you did not request a reset, ignore this email — your password stays unchanged.'),
-    text: `Reset your Hovod password:\n\n${opts.resetUrl}\n\nThe link is valid for one hour. If you did not request this, ignore this email.`,
+    text: `Reset your StreamDock password:\n\n${opts.resetUrl}\n\nThe link is valid for one hour. If you did not request this, ignore this email.`,
   };
 }
 
 export function welcomeTemplate(opts: { name: string | null; orgName: string; plan: string }): Template {
-  const subject = 'Welcome to Hovod — your subscription is active';
+  const subject = 'Welcome to StreamDock — your subscription is active';
   const hello = opts.name ? `Hi ${escapeHtml(opts.name)},` : 'Hi,';
   return {
     subject,
@@ -130,8 +130,8 @@ export function welcomeTemplate(opts: { name: string | null; orgName: string; pl
       '<strong>1.</strong> Upload or import your first video from the <em>Videos</em> page.',
       '<strong>2.</strong> Grab the embed code or share link once it is ready.',
       '<strong>3.</strong> Create an API key under <em>Settings → API keys</em> to automate uploads.',
-    ], { label: 'Open the dashboard', url: `${appUrl}/videos` }, 'Manage your plan at any time from Settings → Subscription.'),
-    text: `${opts.name ? `Hi ${opts.name},` : 'Hi,'} your ${opts.plan} plan for ${opts.orgName} is active.\n\n1. Upload or import your first video from the Videos page.\n2. Grab the embed code or share link once it is ready.\n3. Create an API key under Settings → API keys to automate uploads.\n\nDashboard: ${appUrl}/videos`,
+    ], { label: 'Open the dashboard', url: `${adminUrl}/videos` }, 'Manage your plan at any time from Settings → Subscription.'),
+    text: `${opts.name ? `Hi ${opts.name},` : 'Hi,'} your ${opts.plan} plan for ${opts.orgName} is active.\n\n1. Upload or import your first video from the Videos page.\n2. Grab the embed code or share link once it is ready.\n3. Create an API key under Settings → API keys to automate uploads.\n\nDashboard: ${adminUrl}/videos`,
   };
 }
 
@@ -142,19 +142,19 @@ export function paymentFailedTemplate(opts: { orgName: string; graceUntil: Date 
     html: layout(subject, [
       `We could not collect the latest payment for <strong>${escapeHtml(opts.orgName)}</strong>.`,
       `Update your payment method before <strong>${formatDate(opts.graceUntil)}</strong> to keep uploading and processing videos. After that date the workspace becomes read-only (your videos keep playing) until the payment goes through.`,
-    ], { label: 'Update payment method', url: `${appUrl}/settings` }, 'Stripe will retry the payment automatically over the coming days.'),
-    text: `We could not collect the latest payment for ${opts.orgName}.\n\nUpdate your payment method before ${formatDate(opts.graceUntil)} to keep uploading: ${appUrl}/settings\n\nAfter that date the workspace becomes read-only until the payment goes through.`,
+    ], { label: 'Update payment method', url: `${adminUrl}/settings` }, 'Stripe will retry the payment automatically over the coming days.'),
+    text: `We could not collect the latest payment for ${opts.orgName}.\n\nUpdate your payment method before ${formatDate(opts.graceUntil)} to keep uploading: ${adminUrl}/settings\n\nAfter that date the workspace becomes read-only until the payment goes through.`,
   };
 }
 
 export function subscriptionCanceledTemplate(opts: { orgName: string }): Template {
-  const subject = `Your Hovod subscription for ${opts.orgName} has ended`;
+  const subject = `Your StreamDock subscription for ${opts.orgName} has ended`;
   return {
     subject,
     html: layout(subject, [
       `The subscription of <strong>${escapeHtml(opts.orgName)}</strong> is canceled. The workspace is now read-only: existing videos keep playing, but nothing new can be uploaded or processed.`,
-      'You can subscribe again at any time to restore full access — or run Hovod yourself, it is open source.',
-    ], { label: 'Resubscribe', url: `${appUrl}/settings` }, 'Thank you for having used Hovod.'),
-    text: `The subscription of ${opts.orgName} is canceled. The workspace is now read-only.\n\nResubscribe: ${appUrl}/settings\n\nOr self-host Hovod — it is open source.`,
+      'You can subscribe again at any time to restore full access — or run StreamDock yourself, it is open source.',
+    ], { label: 'Resubscribe', url: `${adminUrl}/settings` }, 'Thank you for having used StreamDock.'),
+    text: `The subscription of ${opts.orgName} is canceled. The workspace is now read-only.\n\nResubscribe: ${adminUrl}/settings\n\nOr self-host StreamDock — it is open source.`,
   };
 }

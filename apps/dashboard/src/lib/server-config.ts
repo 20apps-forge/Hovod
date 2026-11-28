@@ -17,6 +17,7 @@ export const SELF_HOST_CONFIG: ServerConfig = {
   aiAvailable: false,
   chaptersAvailable: false,
   cloud: false,
+  authMode: 'production',
   plans: [],
   emailEnabled: false,
 };
@@ -30,10 +31,14 @@ export function useServerConfig() {
     retry: 1,
   });
 
+  const authMode = query.data?.authMode === 'demo' ? 'demo' : 'production';
+
   return {
     config: query.data,
     /** `false` until the server says otherwise — self-host is the safe default. */
     cloud: query.data?.cloud === true,
+    authMode,
+    demoAccounts: authMode === 'demo' ? (query.data?.demoAccounts ?? []) : [],
     emailEnabled: query.data?.emailEnabled !== false,
     isLoading: query.isLoading,
     isError: query.isError,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { useSettings } from '../../lib/settings-context.js';
 import { useT } from '../../lib/i18n/index.js';
 import { SubscriptionBanner, useSubscription } from '../SubscriptionGate.js';
@@ -78,7 +78,7 @@ export function DashboardLayout() {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <a href="/videos" className="flex items-center gap-2 ml-3">
+          <Link to="/videos" className="flex items-center gap-2 ml-3">
             {settings.logoUrl ? (
               <img src={settings.logoUrl} alt="Logo" className="w-6 h-6 rounded-lg object-contain" />
             ) : (
@@ -88,8 +88,8 @@ export function DashboardLayout() {
                 </svg>
               </div>
             )}
-            <span className="text-sm font-semibold tracking-tight">Hovod</span>
-          </a>
+            <span className="text-sm font-semibold tracking-tight">StreamDock</span>
+          </Link>
         </header>
 
         {/* Main content */}

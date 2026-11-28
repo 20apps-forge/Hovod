@@ -10,8 +10,8 @@ import react from '@vitejs/plugin-react';
 function embedEntryPlugin(): Plugin {
   const rewrite = (server: ViteDevServer | PreviewServer) => {
     server.middlewares.use((req, _res, next) => {
-      if (req.url && /^\/embed\/[^/?#]+(?:[?#].*)?$/.test(req.url)) {
-        req.url = '/embed.html';
+      if (req.url && /^\/(?:_admin\/)?embed\/[^/?#]+(?:[?#].*)?$/.test(req.url)) {
+        req.url = '/_admin/embed.html';
       }
       next();
     });
@@ -26,8 +26,13 @@ function embedEntryPlugin(): Plugin {
 const root = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  base: '/_admin/',
   plugins: [react(), embedEntryPlugin()],
   envDir: '../../',
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+  },
   build: {
     rollupOptions: {
       input: {

@@ -5,24 +5,39 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import fastifyStatic from '@fastify/static';
-import { env, isCloud, appUrl, emailEnabled, corsReflectsAnyOrigin, corsOrigins, embedFrameAncestors } from './env.js';
-import { runMigrations, bootstrapDefaultOrg } from './db.js';
+import {
+  env,
+  isCloud,
+  isProduction,
+  isDemoAuth,
+  authMode,
+  appUrl,
+  adminUrl,
+  explicitPublicAppUrl,
+  isDedicatedAdminDomain,
+  emailEnabled,
+  corsReflectsAnyOrigin,
+  corsOrigins,
+  embedFrameAncestors,
+} from './env.js';
+import { registerPortalStatic } from './services/portal-routing.js';
+import { initDb, runMigrations, bootstrapDefaultOrg } from './db.js';
 import { registerErrorHandler } from './middleware/error-handler.js';
 import { registerAuth, extractCredential, type RateLimitCheck } from './middleware/auth.js';
-import { configureBucket } from './s3.js';
+import { configureBucket, initS3, isMockS3, writeLocalObject, writeLocalPart, readLocalObject } from './s3.js';
 import { healthRoutes } from './routes/health.js';
 import { assetRoutes } from './routes/assets.js';
 import { playbackRoutes } from './routes/playback.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { aiRoutes } from './routes/ai.js';
 import { settingsRoutes } from './routes/settings.js';
-import { authRoutes } from './routes/auth.js';
+import { authRoutes, ensureDemoAccounts } from './routes/auth.js';
 import { orgRoutes } from './routes/orgs.js';
 import { commentRoutes } from './routes/comments.js';
 import { invitationRoutes } from './routes/invitations.js';
 import { billingRoutes } from './routes/billing.js';
-import { scheduleAnalyticsJobs } from './queue.js';
+import { publicRoutes } from './routes/public.js';
+import { initQueues, scheduleAnalyticsJobs } from './queue.js';
 import { registerEntitlementGuard, getOrgEntitlement, rateLimitFor, SELFHOST_RATE_LIMIT_PER_MIN } from './services/entitlements.js';
 import { startReconcileScheduler, type ReconcileScheduler } from './services/billing-reconcile.js';
 
@@ -70,7 +85,7 @@ app.register(helmet, {
 });
 
 app.addHook('onSend', async (request, reply) => {
-  const embeddable = EMBEDDABLE_PREFIXES.some((p) => request.url.startsWith(p));
+  const embeddable = env.NODE_ENV !== 'production' || EMBEDDABLE_PREFIXES.some((p) => request.url.startsWith(p));
   if (embeddable) {
     reply.removeHeader('X-Frame-Options');
     reply.header('Content-Security-Policy', CSP_EMBEDDABLE);
@@ -103,8 +118,9 @@ app.register(rateLimit, {
 
 app.register(cors, {
   origin: corsReflectsAnyOrigin ? true : corsOrigins,
+  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Api-Key', 'X-Requested-With'],
 });
 
 registerErrorHandler(app);
@@ -171,6 +187,7 @@ app.register(authRoutes);
 app.register(orgRoutes);
 app.register(invitationRoutes);
 app.register(commentRoutes);
+app.register(publicRoutes);
 
 /* ─── Billing routes (cloud mode only — no Stripe client is ever created otherwise) ── */
 
@@ -178,42 +195,66 @@ if (isCloud) {
   app.register(billingRoutes);
 }
 
-/* ─── Serve dashboard (standalone mode) ──────────────────── */
+/* ─── Local S3 fallback routes (dev/demo only — never registered in production) ── */
+
+if (!isProduction) {
+  app.register(async function localStorageRoutes(scope) {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_req, payload, done) => {
+      done(null, payload);
+    });
+
+    scope.put<{ Params: { '*': string }; Querystring: { uploadId?: string; partNumber?: string }; Body: AsyncIterable<Buffer> }>(
+      '/local-storage-upload/*',
+      { bodyLimit: 5_368_709_120 },
+      async (request, reply) => {
+        if (!isMockS3()) return reply.code(404).send({ error: 'Not found' });
+        const key = request.params['*'];
+        const chunks: Buffer[] = [];
+        for await (const chunk of request.body) chunks.push(chunk);
+        const buf = Buffer.concat(chunks);
+        const contentType = request.headers['content-type'] || 'application/octet-stream';
+        const { uploadId, partNumber } = request.query;
+        const etag = uploadId && partNumber
+          ? await writeLocalPart(uploadId, Number(partNumber), buf)
+          : await writeLocalObject(key, buf, contentType);
+        reply.header('ETag', etag);
+        return reply.code(200).send('');
+      },
+    );
+
+    scope.get<{ Params: { '*': string }; Querystring: { disposition?: string } }>(
+      '/local-storage/*',
+      async (request, reply) => {
+        if (!isMockS3()) return reply.code(404).send({ error: 'Not found' });
+        const key = request.params['*'];
+        const obj = await readLocalObject(key);
+        if (!obj) return reply.code(404).send({ error: 'Object not found' });
+        reply.header('Content-Type', obj.contentType);
+        reply.header('Content-Length', obj.size);
+        if (request.query.disposition) {
+          reply.header('Content-Disposition', request.query.disposition);
+        }
+        return reply.send(obj.body);
+      },
+    );
+  });
+}
+
+/* ─── Serve User Portal & Admin Dashboard ───────────────── */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dashboardDir = path.resolve(__dirname, '../../dashboard/dist');
+const userDir = path.resolve(__dirname, '../../user/dist');
 
-if (existsSync(dashboardDir)) {
-  app.register(fastifyStatic, {
-    root: dashboardDir,
-    wildcard: false,
-    // Hashed assets (js/css) are immutable — cache forever
-    // index.html must always be revalidated to pick up new deploys
-    setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-    },
-  });
-
-  // The embed player ships as its own lightweight entry (embed.html) so third-party pages
-  // do not download the dashboard bundle. Fall back to the SPA when it is missing.
-  const hasEmbedEntry = existsSync(path.join(dashboardDir, 'embed.html'));
-
-  app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith('/v1/') || request.url.startsWith('/health/')) {
-      reply.code(404);
-      return { error: 'Not found' };
-    }
-    reply.header('Cache-Control', 'no-cache');
-    if (hasEmbedEntry && request.url.startsWith('/embed/')) {
-      return reply.sendFile('embed.html');
-    }
-    return reply.sendFile('index.html');
-  });
-}
+await registerPortalStatic(app, {
+  dashboardDir,
+  userDir,
+  isDedicatedAdminDomain,
+  adminUrl,
+  explicitPublicAppUrl,
+  isProduction,
+});
 
 /* ─── Graceful shutdown ──────────────────────────────────── */
 
@@ -238,11 +279,17 @@ const start = async () => {
       'Set CORS_ORIGIN to the dashboard origin(s) for a production deployment.',
     );
   }
+  await initDb(app.log);
+  await initQueues(app.log);
+  await initS3(app.log);
   await runMigrations(app.log);
   await bootstrapDefaultOrg();
+  if (isDemoAuth) {
+    await ensureDemoAccounts();
+  }
   try {
     await configureBucket();
-    app.log.info('S3 bucket CORS and public policy configured');
+    if (!isMockS3()) app.log.info('S3 bucket CORS and public policy configured');
   } catch (err) {
     app.log.warn('Failed to configure S3 bucket (non-fatal — may need manual setup): ' + (err as Error).message);
   }
@@ -250,22 +297,26 @@ const start = async () => {
   await app.listen({ port: env.PORT, host: '0.0.0.0' });
   reconcile = startReconcileScheduler(app.log);
 
-  const dashboardMode = existsSync(dashboardDir) ? `built-in (:${env.PORT})` : appUrl;
+  const dashboardMode = existsSync(dashboardDir) ? adminUrl : appUrl;
+  const userPortalMode = existsSync(userDir) ? appUrl : 'fallback -> dashboard';
   const lines: [string, string][] = [
     ['API',       `http://0.0.0.0:${env.PORT}`],
-    ['Dashboard', dashboardMode],
+    ['Users',     userPortalMode],
+    ['Admin',     dashboardMode],
     ['App URL',   appUrl],
-    ['S3',        env.S3_ENDPOINT],
+    ['S3',        !isMockS3() ? env.S3_ENDPOINT : 'local (/tmp/hovod/storage)'],
+    ['Auth',      authMode === 'production' ? 'production' : 'demo (dev)'],
     ['Mode',      isCloud ? 'cloud (Stripe, plan limits)' : 'self-host (unlimited)'],
     ['Email',     emailEnabled ? 'Resend' : 'disabled'],
   ];
   const maxVal = Math.max(...lines.map(([, v]) => v.length));
-  const w = maxVal + 14; // label(10) + padding
+  const bannerTitle = 'StreamDock is ready';
+  const w = Math.max(maxVal + 14, bannerTitle.length + 4); // label(10) + padding
   const bar = '═'.repeat(w);
   const pad = (s: string) => s.padEnd(w - 2);
   console.log('');
   console.log(`  ╔${bar}╗`);
-  console.log(`  ║${' '.repeat(Math.floor((w - 14) / 2))}Hovod is ready${' '.repeat(Math.ceil((w - 14) / 2))}║`);
+  console.log(`  ║${' '.repeat(Math.floor((w - bannerTitle.length) / 2))}${bannerTitle}${' '.repeat(Math.ceil((w - bannerTitle.length) / 2))}║`);
   console.log(`  ╠${bar}╣`);
   for (const [label, value] of lines) {
     console.log(`  ║  ${pad(`${label.padEnd(10)} ${value}`)}║`);

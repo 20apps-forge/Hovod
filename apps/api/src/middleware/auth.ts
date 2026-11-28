@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { apiKeys, users } from '@hovod/db';
-import { env, apiKeySecret } from '../env.js';
+import { env, apiKeySecret, isDemoAuth } from '../env.js';
 import { db } from '../db.js';
 import { verifyJwt, hashApiKey, scopesAllowWrite } from '../services/cloud.js';
 
@@ -23,10 +23,13 @@ declare module 'fastify' {
 const PUBLIC_PREFIXES = [
   '/health/',
   '/v1/config',
+  '/v1/public/',
   '/v1/playback/',
   '/v1/analytics/events',
   '/v1/auth/signup',
   '/v1/auth/login',
+  '/v1/auth/session',
+  '/v1/auth/logout',
   '/v1/auth/forgot-password',
   '/v1/auth/reset-password',
   '/v1/billing/webhook',
@@ -42,6 +45,7 @@ function pathOf(url: string): string {
 
 export function isPublicRoute(url: string): boolean {
   const path = pathOf(url);
+  if (isDemoAuth && path.startsWith('/v1/auth/demo-login')) return true;
   // API public routes
   if (PUBLIC_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
   // Everything outside /v1/ is the dashboard SPA (static assets, SPA routes)

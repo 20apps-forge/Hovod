@@ -446,14 +446,9 @@ export function WatchPage() {
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className={`flex items-center gap-1 text-xs ${isDark ? 'text-zinc-600' : 'text-zinc-400'}`}>
             <span>{t.watch.poweredBy}</span>
-            <a href="https://hovod.dev" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
-              Hovod
-            </a>
-            <span className="mx-1">·</span>
-            <span>{t.watch.by}</span>
-            <a href="https://synapsr.io" target="_blank" rel="noopener noreferrer" className={`font-medium transition-colors ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-zinc-600 hover:text-zinc-900'}`}>
-              Synapsr
-            </a>
+            <span className={`font-medium ${isDark ? 'text-zinc-400' : 'text-zinc-600'}`}>
+              StreamDock
+            </span>
           </div>
 
           <div className="flex items-center gap-2">

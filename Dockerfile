@@ -52,15 +52,17 @@ COPY packages/db/package.json packages/db/
 COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/
 COPY apps/dashboard/package.json apps/dashboard/
+COPY apps/user/package.json apps/user/
 RUN npm ci
 COPY packages packages
 COPY apps apps
 RUN npm run -w @hovod/db build \
  && npm run -w @hovod/api build \
  && npm run -w @hovod/worker build
-# Same-origin dashboard: the API serves the SPA, so no API base URL is baked in
+# Same-origin portals: the API serves both SPAs, so no API base URL is baked in
 ENV VITE_API_BASE_URL=""
-RUN npm run -w @hovod/dashboard build
+RUN npm run -w @hovod/dashboard build \
+ && npm run -w @hovod/user build
 
 # ── Runtime dependencies only (no dev deps, no dashboard deps) ───────────────
 FROM ${NODE_IMAGE} AS deps
@@ -70,6 +72,7 @@ COPY packages/db/package.json packages/db/
 COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/
 COPY apps/dashboard/package.json apps/dashboard/
+COPY apps/user/package.json apps/user/
 RUN npm ci --omit=dev --ignore-scripts -w @hovod/db -w @hovod/api -w @hovod/worker \
  && npm cache clean --force \
  # npm may nest a workspace-specific copy of a dependency (e.g. ioredis) under
@@ -117,8 +120,9 @@ COPY --from=build /app/apps/api/dist apps/api/dist
 COPY --from=build /app/apps/api/package.json apps/api/package.json
 COPY --from=build /app/apps/worker/dist apps/worker/dist
 COPY --from=build /app/apps/worker/package.json apps/worker/package.json
-# Dashboard (served by the API via @fastify/static)
+# Portals (served by the API via @fastify/static)
 COPY --from=build /app/apps/dashboard/dist apps/dashboard/dist
+COPY --from=build /app/apps/user/dist apps/user/dist
 
 # Service definitions, boot hook, helper scripts, backup tooling
 COPY docker/rootfs/ /

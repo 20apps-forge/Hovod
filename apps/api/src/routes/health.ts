@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { PLAN, PLAN_LIMITS } from '@hovod/db';
 import { pool } from '../db.js';
-import { env, isCloud, emailEnabled } from '../env.js';
+import { env, isCloud, emailEnabled, authMode, isDemoAuth } from '../env.js';
+import { DEMO_ACCOUNTS, getDemoAccountPassword } from '../services/auth-session.js';
 import { planPricing } from '../services/billing.js';
 
 /** Plans advertised to the signup page (cloud only). */
@@ -31,12 +32,24 @@ export async function healthRoutes(app: FastifyInstance) {
     }
   });
 
-  /* Server capabilities (AI availability, cloud mode, plans, email) */
+  /* Server capabilities (AI availability, cloud mode, auth mode, plans, email) */
   app.get('/v1/config', async () => ({
     data: {
       aiAvailable: env.AI_ENABLED && !!env.WHISPER_API_URL && !!env.WHISPER_API_KEY,
       chaptersAvailable: !!env.LLM_PROVIDER && !!env.LLM_API_KEY,
       cloud: isCloud,
+      authMode,
+      ...(isDemoAuth
+        ? {
+            demoAccounts: DEMO_ACCOUNTS.map(({ role, label, email, orgRole }) => ({
+              role,
+              label,
+              email,
+              orgRole,
+              quickFillPassword: getDemoAccountPassword(role, authMode),
+            })),
+          }
+        : {}),
       plans: await advertisedPlans(),
       emailEnabled,
       registrationEnabled: env.REGISTRATION_ENABLED,

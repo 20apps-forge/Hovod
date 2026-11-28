@@ -1,6 +1,15 @@
-import { Suspense, lazy, type ReactNode } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
-import { isLoggedIn } from './lib/auth.js';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  getAdminBasename,
+  getAuthSnapshot,
+  getUser,
+  isLoggedIn,
+  restoreSession,
+  setAuthNavigator,
+  subscribeAuth,
+} from './lib/auth.js';
 import { SettingsProvider } from './lib/settings-context.js';
 import { I18nProvider } from './lib/i18n/index.js';
 import { DashboardLayout } from './components/layout/DashboardLayout.js';
@@ -33,7 +42,11 @@ const WatchPage = lazy(() => import('./components/WatchPage.js').then((m) => ({ 
  */
 const PUBLIC_ROUTE_RE = /^\/(embed|watch)\/|^\/(login|signup|forgot-password|reset-password|invite|billing)(\/|$)/;
 
-function AuthGuard() {
+function AuthGuard({ checkingSession }: { checkingSession: boolean }) {
+  useSyncExternalStore(subscribeAuth, getAuthSnapshot);
+  if (checkingSession) {
+    return <PublicFallback />;
+  }
   if (!isLoggedIn()) {
     return <LoginPage />;
   }
@@ -42,17 +55,49 @@ function AuthGuard() {
 
 function RouteAwareSettings({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  return <SettingsProvider enabled={!PUBLIC_ROUTE_RE.test(pathname)}>{children}</SettingsProvider>;
+  useSyncExternalStore(subscribeAuth, getAuthSnapshot);
+  return <SettingsProvider enabled={!PUBLIC_ROUTE_RE.test(pathname) && isLoggedIn()}>{children}</SettingsProvider>;
 }
 
 function PublicFallback() {
   return <div className="min-h-screen bg-zinc-950" />;
 }
 
-export function App() {
+function AppRoutes() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const authVersion = useSyncExternalStore(subscribeAuth, getAuthSnapshot);
+  const [checkingSession, setCheckingSession] = useState(() => !isLoggedIn());
+  const prevIdentityRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setAuthNavigator((to) => navigate(to, { replace: true }));
+  }, [navigate]);
+
+  useEffect(() => {
+    let active = true;
+    if (isLoggedIn()) {
+      setCheckingSession(false);
+      return;
+    }
+    restoreSession().finally(() => {
+      if (active) setCheckingSession(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const user = getUser();
+    const nextIdentity = user ? `${user.sub}:${user.org}` : '';
+    if (prevIdentityRef.current !== null && prevIdentityRef.current !== nextIdentity) {
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'config' });
+    }
+    prevIdentityRef.current = nextIdentity;
+  }, [authVersion, queryClient]);
+
   return (
-    <I18nProvider>
-    <BrowserRouter>
     <RouteAwareSettings>
       <Routes>
         {/* Public routes — no sidebar */}
@@ -67,12 +112,12 @@ export function App() {
         <Route path="/billing/cancel" element={<BillingCancelPage />} />
 
         {/* Signed in, but outside the gate: this page is what makes the org active */}
-        <Route element={<AuthGuard />}>
+        <Route element={<AuthGuard checkingSession={checkingSession} />}>
           <Route path="/billing/success" element={<BillingSuccessPage />} />
         </Route>
 
         {/* Dashboard routes — with sidebar */}
-        <Route element={<AuthGuard />}>
+        <Route element={<AuthGuard checkingSession={checkingSession} />}>
           <Route element={<SubscriptionGate />}>
             <Route element={<DashboardLayout />}>
               <Route index element={<Navigate to="/videos" replace />} />
@@ -86,9 +131,20 @@ export function App() {
             </Route>
           </Route>
         </Route>
+        {/* Unknown subpaths return to videos (or login via AuthGuard) */}
+        <Route path="*" element={<Navigate to="/videos" replace />} />
       </Routes>
     </RouteAwareSettings>
-    </BrowserRouter>
+  );
+}
+
+export function App() {
+  const basename = getAdminBasename() || '/';
+  return (
+    <I18nProvider>
+      <BrowserRouter basename={basename}>
+        <AppRoutes />
+      </BrowserRouter>
     </I18nProvider>
   );
 }

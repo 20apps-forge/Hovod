@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** The Hovod mark used on every logged-out page. */
+/** The StreamDock mark used on every logged-out page. */
 export function AuthLogo() {
   return (
     <div className="flex justify-center mb-8">
@@ -10,7 +10,7 @@ export function AuthLogo() {
             <path d="M3 1v12l9.5-6z" />
           </svg>
         </div>
-        <span className="text-lg font-semibold tracking-tight text-zinc-50">Hovod</span>
+        <span className="text-lg font-semibold tracking-tight text-zinc-50">StreamDock</span>
       </div>
     </div>
   );

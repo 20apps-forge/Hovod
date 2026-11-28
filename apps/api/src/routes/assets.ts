@@ -6,13 +6,12 @@ import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import { and, desc, eq, inArray, like, lt, or, sql } from 'drizzle-orm';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, UploadPartCommand } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
-import { assets, jobs, renditions, aiJobs, ASSET_STATUS, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
+import { assets, jobs, renditions, aiJobs, ASSET_STATUS, ASSET_VISIBILITY, SOURCE_TYPE, JOB_STATUS, JOB_TYPE, S3_PATHS, ID_LENGTH, WEBHOOK_EVENT, METADATA_LIMITS, assertPublicHttpUrl, BlockedUrlError } from '@hovod/db';
 import { db } from '../db.js';
 import { env } from '../env.js';
-import { s3Client, s3PublicClient } from '../s3.js';
+import { s3Client, s3PublicClient, getPresignedUrl } from '../s3.js';
 import { transcodeQueue, transcodeJobId } from '../queue.js';
 import { findAssetOrFail, getThumbnailUrl, getSourceKey, encodeCursor, decodeCursor, escapeLikePattern } from '../services/asset.js';
 import { dispatchWebhook } from '../services/webhooks.js';
@@ -32,6 +31,8 @@ const customMetadataSchema = z.record(
 
 const createAssetBody = z.object({
   title: z.string().min(1).max(255),
+  visibility: z.enum([ASSET_VISIBILITY.PUBLIC, ASSET_VISIBILITY.UNLISTED, ASSET_VISIBILITY.PRIVATE]).optional(),
+  category: z.string().trim().max(64).nullable().optional(),
   metadata: customMetadataSchema.optional(),
 });
 const importAssetBody = z.object({
@@ -48,6 +49,8 @@ const LIST_COLUMNS = {
   id: assets.id,
   orgId: assets.orgId,
   status: assets.status,
+  visibility: assets.visibility,
+  category: assets.category,
   sourceType: assets.sourceType,
   sourceKey: assets.sourceKey,
   sourceUrl: assets.sourceUrl,
@@ -87,6 +90,8 @@ export async function assetRoutes(app: FastifyInstance) {
       playbackId,
       status: ASSET_STATUS.CREATED,
       sourceType: SOURCE_TYPE.UPLOAD,
+      ...(body.visibility ? { visibility: body.visibility } : {}),
+      ...(body.category !== undefined ? { category: body.category || null } : {}),
       ...(body.metadata ? { customMetadata: body.metadata } : {}),
     });
 
@@ -201,7 +206,7 @@ export async function assetRoutes(app: FastifyInstance) {
       ContentType: 'video/mp4',
     });
 
-    const uploadUrl = await getSignedUrl(s3PublicClient, command, { expiresIn: 3600 });
+    const uploadUrl = await getPresignedUrl(s3PublicClient, command, { expiresIn: 3600 });
     await db.update(assets).set({ sourceKey }).where(eq(assets.id, asset.id));
 
     return { data: { uploadUrl, sourceKey, method: 'PUT' } };
@@ -270,7 +275,7 @@ export async function assetRoutes(app: FastifyInstance) {
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     const sourceKey = asset.sourceKey ?? getSourceKey(asset.id);
 
-    const url = await getSignedUrl(s3PublicClient, new UploadPartCommand({
+    const url = await getPresignedUrl(s3PublicClient, new UploadPartCommand({
       Bucket: env.S3_BUCKET,
       Key: sourceKey,
       UploadId: body.uploadId,
@@ -531,20 +536,31 @@ export async function assetRoutes(app: FastifyInstance) {
   const updateAssetBody = z.object({
     title: z.string().min(1).max(255).optional(),
     description: z.string().max(10000).optional(),
+    visibility: z.enum([ASSET_VISIBILITY.PUBLIC, ASSET_VISIBILITY.UNLISTED, ASSET_VISIBILITY.PRIVATE]).optional(),
+    category: z.string().trim().max(64).nullable().optional(),
     publicSettings: publicSettingsSchema.optional(),
     metadata: customMetadataSchema.optional(),
   });
 
-  /* Update asset (title + description + public settings + metadata) */
+  /* Update asset (title + description + visibility + category + public settings + metadata) */
   app.patch<{ Params: { id: string } }>('/v1/assets/:id', async (request) => {
     const body = updateAssetBody.parse(request.body);
-    if (!body.title && body.description === undefined && !body.publicSettings && body.metadata === undefined) {
+    if (
+      !body.title &&
+      body.description === undefined &&
+      body.visibility === undefined &&
+      body.category === undefined &&
+      !body.publicSettings &&
+      body.metadata === undefined
+    ) {
       throw new AppError(400, 'Nothing to update');
     }
     const asset = await findAssetOrFail(request.params.id, request.orgId);
     const updates: Record<string, unknown> = {};
     if (body.title) updates.title = body.title;
     if (body.description !== undefined) updates.description = body.description || null;
+    if (body.visibility !== undefined) updates.visibility = body.visibility;
+    if (body.category !== undefined) updates.category = body.category || null;
     if (body.publicSettings) updates.publicSettings = body.publicSettings;
     if (body.metadata !== undefined) updates.customMetadata = body.metadata;
     await db.update(assets).set(updates).where(eq(assets.id, asset.id));
@@ -628,7 +644,7 @@ export async function assetRoutes(app: FastifyInstance) {
       for (const candidate of candidates) {
         const headResult = await s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: candidate.key })).catch(() => null);
         if (!headResult) continue;
-        const downloadUrl = await getSignedUrl(s3PublicClient, new GetObjectCommand({
+        const downloadUrl = await getPresignedUrl(s3PublicClient, new GetObjectCommand({
           Bucket: env.S3_BUCKET,
           Key: candidate.key,
           ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}${candidate.suffix}.mp4"`,
@@ -643,7 +659,7 @@ export async function assetRoutes(app: FastifyInstance) {
 
     const [headResult, downloadUrl] = await Promise.all([
       s3Client.send(new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: asset.sourceKey })).catch(() => null),
-      getSignedUrl(s3PublicClient, new GetObjectCommand({
+      getPresignedUrl(s3PublicClient, new GetObjectCommand({
         Bucket: env.S3_BUCKET,
         Key: asset.sourceKey,
         ResponseContentDisposition: `attachment; filename="${encodeURIComponent(asset.title)}.mp4"`,

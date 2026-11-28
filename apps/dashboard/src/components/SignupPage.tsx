@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
-import { isLoggedIn, setToken } from '../lib/auth.js';
+import { getAuthSnapshot, isLoggedIn, setToken, subscribeAuth } from '../lib/auth.js';
 import { DEFAULT_PLAN, resolvePlans, toPlanId } from '../lib/plans.js';
 import { useServerConfig } from '../lib/server-config.js';
 import { useT } from '../lib/i18n/index.js';
@@ -25,6 +25,7 @@ export function SignupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const target = safeRedirect(searchParams.get('from'));
+  useSyncExternalStore(subscribeAuth, getAuthSnapshot);
   const { t } = useT();
   const { config, cloud, isLoading: configLoading } = useServerConfig();
 

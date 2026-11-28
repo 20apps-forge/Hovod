@@ -3,9 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { and, eq, desc, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { nanoid } from 'nanoid';
-import { assets, comments, reactions, ASSET_STATUS, ID_LENGTH, REACTION_EMOJIS } from '@hovod/db';
+import { assets, comments, reactions, ASSET_STATUS, ASSET_VISIBILITY, ID_LENGTH, REACTION_EMOJIS } from '@hovod/db';
 import { db } from '../db.js';
-import { NotFoundError } from '../middleware/error-handler.js';
+import { AppError, NotFoundError } from '../middleware/error-handler.js';
+import { resolveViewerCanEditAsset } from './playback.js';
 
 function emailToGravatarHash(email: string): string {
   return createHash('md5').update(email.trim().toLowerCase()).digest('hex');
@@ -37,12 +38,24 @@ export async function commentRoutes(app: FastifyInstance) {
       const body = createCommentBody.parse(request.body);
 
       const [asset] = await db
-        .select({ id: assets.id })
+        .select({
+          id: assets.id,
+          orgId: assets.orgId,
+          visibility: assets.visibility,
+          publicSettings: assets.publicSettings,
+        })
         .from(assets)
         .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+        throw new NotFoundError('Playback not found');
+      }
+      const ps = asset.publicSettings as Record<string, unknown> | null;
+      if (ps && ps.showComments === false) {
+        throw new AppError(403, 'Comments are disabled for this video');
+      }
 
       const id = nanoid(ID_LENGTH.COMMENT);
       const now = new Date();
@@ -80,12 +93,19 @@ export async function commentRoutes(app: FastifyInstance) {
       const { limit, offset } = listCommentsQuery.parse(request.query);
 
       const [asset] = await db
-        .select({ id: assets.id })
+        .select({
+          id: assets.id,
+          orgId: assets.orgId,
+          visibility: assets.visibility,
+        })
         .from(assets)
         .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+        throw new NotFoundError('Playback not found');
+      }
 
       const [rows, countResult] = await Promise.all([
         db
@@ -127,12 +147,19 @@ export async function commentRoutes(app: FastifyInstance) {
       const body = createReactionBody.parse(request.body);
 
       const [asset] = await db
-        .select({ id: assets.id })
+        .select({
+          id: assets.id,
+          orgId: assets.orgId,
+          visibility: assets.visibility,
+        })
         .from(assets)
         .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
         .limit(1);
 
       if (!asset) throw new NotFoundError('Playback not found');
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+        throw new NotFoundError('Playback not found');
+      }
 
       // Check if this session already reacted with this emoji
       const [existing] = await db
@@ -190,6 +217,21 @@ export async function commentRoutes(app: FastifyInstance) {
     async (request) => {
       const { playbackId } = request.params;
       const sessionId = (request.query as { sessionId?: string }).sessionId;
+
+      const [asset] = await db
+        .select({
+          id: assets.id,
+          orgId: assets.orgId,
+          visibility: assets.visibility,
+        })
+        .from(assets)
+        .where(and(eq(assets.playbackId, playbackId), eq(assets.status, ASSET_STATUS.READY)))
+        .limit(1);
+
+      if (!asset) throw new NotFoundError('Playback not found');
+      if (asset.visibility === ASSET_VISIBILITY.PRIVATE && !resolveViewerCanEditAsset(request, asset.orgId)) {
+        throw new NotFoundError('Playback not found');
+      }
 
       const counts = await db
         .select({ emoji: reactions.emoji, count: sql<number>`COUNT(*)` })

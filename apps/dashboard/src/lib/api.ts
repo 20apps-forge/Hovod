@@ -1,12 +1,12 @@
-import { getToken, handleUnauthorized } from './auth.js';
+import { getToken, handleUnauthorized, resolveApiBase } from './auth.js';
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL as string) || '';
+export const API_BASE = resolveApiBase();
 const API = API_BASE;
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Endpoints where a 401 is a normal answer (bad credentials), not an expired session. */
-const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup'];
+/** Endpoints where a 401 is a normal answer (bad credentials or no session), not an expired session. */
+const AUTH_ENDPOINTS = ['/v1/auth/login', '/v1/auth/signup', '/v1/auth/demo-login', '/v1/auth/session', '/v1/auth/logout'];
 
 /** Envelope every API response is wrapped in. Extra keys (pagination…) are preserved. */
 export interface ApiEnvelope<T> {
@@ -61,7 +61,9 @@ function emitSubscriptionRequired(detail: SubscriptionRequiredDetail): void {
 }
 
 export async function api<T>(path: string, init?: ApiInit): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'streamdock-dashboard',
+  };
   if (init?.body && !init.raw) headers['Content-Type'] = 'application/json';
 
   const token = getToken();
@@ -83,6 +85,7 @@ export async function api<T>(path: string, init?: ApiInit): Promise<T> {
   try {
     const res = await fetch(`${API}${path}`, {
       ...init,
+      credentials: init?.credentials ?? 'include',
       headers,
       signal: controller.signal,
     });
